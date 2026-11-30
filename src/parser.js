@@ -662,6 +662,8 @@ export async function parseGCode(text, options = {}) {
 
   const counts = { outer: 0, inner: 0, top: 0, bottom: 0, infill: 0, travel: travel.n / 6 };
   const perLayer = debug ? layers.map(() => ({ outer: 0, inner: 0, top: 0, bottom: 0, infill: 0 })) : null;
+  const STRUCTURE_KEYS = ['outer', 'inner', 'top', 'bottom', 'infill'];
+  const layerInfo = [];
 
   for (let li = 0; li < layers.length; li++) {
     const L = layers[li];
@@ -701,6 +703,9 @@ export async function parseGCode(text, options = {}) {
       }
     }
 
+    const layerStart = {};
+    for (const key of STRUCTURE_KEYS) layerStart[key] = out[key].n / 6;
+
     for (let s = 0, k = 0; s < n; s += 6, k++) {
       const h = hints[k];
       if (h === HINT.SKIP) continue;
@@ -728,6 +733,10 @@ export async function parseGCode(text, options = {}) {
       if (perLayer) perLayer[li][category]++;
     }
 
+    const ranges = {};
+    for (const key of STRUCTURE_KEYS) ranges[key] = [layerStart[key], out[key].n / 6];
+    layerInfo.push({ z: L.z, ranges });
+
     if (li > 1) grids.delete(li - 2);
   }
 
@@ -745,6 +754,7 @@ export async function parseGCode(text, options = {}) {
 
   return {
     segments,
+    layerInfo,
     stats: {
       layers: meta.hasLayers ? meta.layers : layers.length,
       layerHeight: Math.round(layerHeight * 1000) / 1000,

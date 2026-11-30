@@ -279,6 +279,16 @@ test('windows CRLF line endings parse identically', async () => {
   assert.equal(count(segments, 'bottom'), 19);
 });
 
+test('layerInfo ranges cover every segment', async () => {
+  const { segments, layerInfo } = await parseGCode(buildCube({ style: 'prusa' }));
+
+  assert.equal(layerInfo.length, 3);
+  for (const cat of ['outer', 'inner', 'top', 'bottom', 'infill']) {
+    const covered = layerInfo.reduce((sum, layer) => sum + (layer.ranges[cat][1] - layer.ranges[cat][0]), 0);
+    assert.equal(covered, segments[cat].length / 6, `${cat} is fully covered by layer ranges`);
+  }
+});
+
 test('every category is always present', async () => {
   const { segments } = await parseGCode('G1 X1 Y1 E1');
   for (const key of ['outer', 'inner', 'top', 'bottom', 'infill', 'travel']) {

@@ -38,6 +38,16 @@ Only the layer that is actually exposed counts as top or bottom; the solid layer
 are internal solid infill, which is why a "3 top/bottom layers" print shows one top surface
 and one bottom surface.
 
+## Transparency and draw order
+
+Alpha blending cannot use the depth buffer, so the two transparent modes split the geometry
+into one batch per layer (banded above ~700 layers) and give every batch an explicit
+`renderOrder`, far to near. Layers are parallel planes, so ordering them by camera distance
+is exact from any angle — orbit under the part and the order flips. Opaque modes stay merged
+per category, because depth testing already resolves them.
+
+![transparent](docs/preview-transparent.png)
+
 ## Performance
 
 The parser scans lines with a hand-written number reader rather than `split()` + `parseFloat()`

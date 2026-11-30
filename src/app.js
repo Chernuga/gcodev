@@ -18,13 +18,25 @@ const STYLE = {
   travel: { color: 0x3399ff, label: 'TRAVEL',     width: 0.12, on: false },
 };
 
-// Opaque first: it is the only mode where stacked layers read truthfully.
+// Opaque first: depth testing resolves it exactly.
 const MODES = ['fixedOpaque', 'fixedTransparent', 'varTransparent', 'varOpaque'];
 const MODE_LABELS = ['FIXED (OPAQUE)', 'FIXED (TR)', 'VAR (TR)', 'VAR (OPAQUE)'];
 
+const TRANSPARENT_MODES = new Set(['fixedTransparent', 'varTransparent']);
+// Cap on depth-sorted draw batches. Up to this many layers are drawn one by one,
+// beyond it consecutive layers are merged into bands.
+const MAX_BANDS = 700;
+const TRANSPARENT_OPACITY = 0.45;
+
 let scene, camera, renderer, controls, grid;
 
-const groups = { fixedTransparent: {}, fixedOpaque: {}, varTransparent: {}, varOpaque: {} };
+const model = {
+  opaque: { fixed: {}, var: {} },        // category -> single merged object
+  transparent: { fixed: [], var: [] },   // depth-sorted list of layer/band objects
+  materials: [],
+  layerYs: [],
+};
+
 const state = {
   modeIdx: 0,
   visible: {
@@ -32,6 +44,7 @@ const state = {
     grid: true,
   },
   segments: {},
+  layerInfo: [],
   lengths: {},
 };
 
@@ -62,6 +75,8 @@ function init() {
     MIDDLE: THREE.MOUSE.PAN,
     RIGHT: THREE.MOUSE.ROTATE,
   };
+  // Layer order for transparency depends only on where the camera is along Z.
+  controls.addEventListener('change', updateLayerOrder);
 
   grid = new THREE.GridHelper(200, 40, 0x39ff14, 0x112211);
   grid.material.transparent = true;
@@ -112,81 +127,223 @@ function buildLegend() {
 
 /* ------------------------------------------------------------------ *
  * Model building
+ *
+ * Opaque modes: one merged geometry per category. Depth testing sorts
+ * everything correctly, so no ordering work is needed.
+ *
+ * Transparent modes: alpha blending cannot use the depth buffer, so the
+ * geometry is split per layer (or per band of layers) and each batch gets an
+ * explicit renderOrder, far to near. Layers are parallel planes, so ordering
+ * them by camera distance gives exact back-to-front rendering from any angle.
  * ------------------------------------------------------------------ */
-
-function clearModel() {
-  for (const mode of MODES) {
-    for (const cat of Object.keys(groups[mode])) {
-      const obj = groups[mode][cat];
-      scene.remove(obj);
-      obj.geometry.dispose();
-      obj.material.dispose();
-    }
-    groups[mode] = {};
-  }
-}
 
 function buildModel() {
   const res = new THREE.Vector2(window.innerWidth, window.innerHeight);
+  const info = state.layerInfo || [];
 
+  // --- opaque: merged per category ---
   for (const cat of CATEGORIES) {
     const positions = state.segments[cat];
     if (!positions || positions.length === 0) continue;
 
     const style = STYLE[cat];
-    const width = style.width;
     const fatGeometry = new LineSegmentsGeometry();
     fatGeometry.setPositions(positions);
 
     const thinGeometry = new THREE.BufferGeometry();
     thinGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
 
-    groups.fixedTransparent[cat] = new LineSegments2(
-      fatGeometry,
-      new LineMaterial({
-        color: style.color,
-        linewidth: width,
-        worldUnits: true,
-        transparent: true,
-        opacity: 0.38,
-        depthWrite: false,
-        resolution: res.clone(),
-      }),
-    );
-    groups.fixedOpaque[cat] = new LineSegments2(
-      fatGeometry,
-      new LineMaterial({ color: style.color, linewidth: width, worldUnits: true, resolution: res.clone() }),
-    );
-    groups.varTransparent[cat] = new THREE.LineSegments(
-      thinGeometry,
-      new THREE.LineBasicMaterial({ color: style.color, transparent: true, opacity: 0.45 }),
-    );
-    groups.varOpaque[cat] = new THREE.LineSegments(
+    const fatMaterial = new LineMaterial({
+      color: style.color,
+      linewidth: style.width,
+      worldUnits: true,
+      resolution: res.clone(),
+    });
+    model.materials.push(fatMaterial);
+
+    model.opaque.fixed[cat] = new LineSegments2(fatGeometry, fatMaterial);
+    model.opaque.var[cat] = new THREE.LineSegments(
       thinGeometry,
       new THREE.LineBasicMaterial({ color: style.color }),
     );
   }
+
+  // --- transparent: one batch per layer (or band) per category ---
+  const fatMaterials = {};
+  const thinMaterials = {};
+  for (const cat of CATEGORIES) {
+    const style = STYLE[cat];
+    fatMaterials[cat] = new LineMaterial({
+      color: style.color,
+      linewidth: style.width,
+      worldUnits: true,
+      transparent: true,
+      opacity: TRANSPARENT_OPACITY,
+      depthWrite: false,
+      resolution: res.clone(),
+    });
+    thinMaterials[cat] = new THREE.LineBasicMaterial({
+      color: style.color,
+      transparent: true,
+      opacity: TRANSPARENT_OPACITY + 0.05,
+    });
+    model.materials.push(fatMaterials[cat]);
+  }
+
+  const bandSize = Math.max(1, Math.ceil(info.length / MAX_BANDS));
+
+  for (let start = 0; start < info.length; start += bandSize) {
+    const end = Math.min(info.length, start + bandSize);
+    const midY = (info[start].z + info[end - 1].z) / 2;
+    const bandIndex = model.layerYs.length;
+
+    for (const cat of CATEGORIES) {
+      const first = info[start].ranges[cat];
+      const last = info[end - 1].ranges[cat];
+      if (!first || !last) continue;
+      const from = first[0];
+      const to = last[1];
+      if (to <= from) continue;
+
+      const slice = state.segments[cat].subarray(from * 6, to * 6);
+
+      const fatGeometry = new LineSegmentsGeometry();
+      fatGeometry.setPositions(slice);
+      const fat = new LineSegments2(fatGeometry, fatMaterials[cat]);
+      fat.userData = { cat, layer: bandIndex };
+      model.transparent.fixed.push(fat);
+
+      const thinGeometry = new THREE.BufferGeometry();
+      thinGeometry.setAttribute('position', new THREE.Float32BufferAttribute(slice, 3));
+      const thin = new THREE.LineSegments(thinGeometry, thinMaterials[cat]);
+      thin.userData = { cat, layer: bandIndex };
+      model.transparent.var.push(thin);
+    }
+
+    model.layerYs.push(midY);
+  }
+
+  // Travel lines are not tied to a layer; draw them last.
+  const travel = state.segments.travel;
+  if (travel && travel.length > 0) {
+    const style = STYLE.travel;
+    const fatGeometry = new LineSegmentsGeometry();
+    fatGeometry.setPositions(travel);
+    const fatMaterial = new LineMaterial({
+      color: style.color,
+      linewidth: style.width,
+      worldUnits: true,
+      transparent: true,
+      opacity: 0.35,
+      depthWrite: false,
+      resolution: res.clone(),
+    });
+    const thinGeometry = new THREE.BufferGeometry();
+    thinGeometry.setAttribute('position', new THREE.Float32BufferAttribute(travel, 3));
+
+    const fat = new LineSegments2(fatGeometry, fatMaterial);
+    fat.userData = { cat: 'travel', layer: -1 };
+    fat.renderOrder = 1e6;
+    model.transparent.fixed.push(fat);
+
+    const thin = new THREE.LineSegments(
+      thinGeometry,
+      new THREE.LineBasicMaterial({ color: style.color, transparent: true, opacity: 0.35 }),
+    );
+    thin.userData = { cat: 'travel', layer: -1 };
+    thin.renderOrder = 1e6;
+    model.transparent.var.push(thin);
+
+    model.materials.push(fatMaterial);
+  }
 }
 
-function updateVisibility() {
-  const active = MODES[state.modeIdx];
-  for (const mode of MODES) {
-    for (const cat of CATEGORIES) {
-      const obj = groups[mode][cat];
-      if (!obj) continue;
-      scene.remove(obj);
-      if (mode === active && state.visible[cat]) scene.add(obj);
+/**
+ * Assigns renderOrder so the farthest layer is drawn first. Layers are stacked
+ * along Y, so the distance from the camera along Y is the only thing that
+ * decides their order.
+ */
+function updateLayerOrder() {
+  const count = model.layerYs.length;
+  if (count === 0) return;
+
+  const camY = camera.position.y;
+  const ranked = model.layerYs
+    .map((y, index) => ({ index, distance: Math.abs(camY - y) }))
+    .sort((a, b) => b.distance - a.distance);
+
+  const order = new Array(count);
+  ranked.forEach((entry, rank) => { order[entry.index] = rank; });
+
+  for (const list of [model.transparent.fixed, model.transparent.var]) {
+    for (const object of list) {
+      const layer = object.userData.layer;
+      if (layer < 0) continue; // travel keeps its fixed order
+      object.renderOrder = order[layer];
     }
   }
 }
 
+/* ------------------------------------------------------------------ *
+ * Visibility and framing
+ * ------------------------------------------------------------------ */
+
+function allObjects() {
+  const objects = [];
+  for (const cat of CATEGORIES) {
+    const fixed = model.opaque.fixed[cat];
+    const thin = model.opaque.var[cat];
+    if (fixed) objects.push(fixed);
+    if (thin) objects.push(thin);
+  }
+  for (const object of model.transparent.fixed) objects.push(object);
+  for (const object of model.transparent.var) objects.push(object);
+  return objects;
+}
+
+function activeObjects() {
+  const mode = MODES[state.modeIdx];
+  const objects = [];
+
+  if (mode === 'fixedOpaque' || mode === 'varOpaque') {
+    const source = mode === 'fixedOpaque' ? model.opaque.fixed : model.opaque.var;
+    for (const cat of CATEGORIES) {
+      if (state.visible[cat] && source[cat]) objects.push(source[cat]);
+    }
+    return objects;
+  }
+
+  const list = mode === 'fixedTransparent' ? model.transparent.fixed : model.transparent.var;
+  for (const object of list) {
+    if (state.visible[object.userData.cat]) objects.push(object);
+  }
+  return objects;
+}
+
+function updateVisibility() {
+  for (const object of allObjects()) scene.remove(object);
+  for (const object of activeObjects()) scene.add(object);
+  updateLayerOrder();
+}
+
+function clearModel() {
+  for (const object of allObjects()) {
+    scene.remove(object);
+    object.geometry.dispose();
+  }
+  for (const material of model.materials) material.dispose();
+
+  model.opaque.fixed = {};
+  model.opaque.var = {};
+  model.transparent.fixed = [];
+  model.transparent.var = [];
+  model.materials = [];
+  model.layerYs = [];
+}
+
 function autoFit() {
   const box = new THREE.Box3();
-  for (const cat of CATEGORIES) {
-    if (!state.visible[cat]) continue;
-    const obj = groups[MODES[state.modeIdx]][cat];
-    if (obj) box.expandByObject(obj);
-  }
+  for (const object of activeObjects()) box.expandByObject(object);
   if (box.isEmpty()) return;
 
   const centre = box.getCenter(new THREE.Vector3());
@@ -298,6 +455,7 @@ async function loadText(text, name) {
     });
 
     state.segments = result.segments;
+    state.layerInfo = result.layerInfo;
     clearModel();
     buildModel();
     updateVisibility();
@@ -370,11 +528,8 @@ function bindUI() {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h);
-    for (const mode of MODES) {
-      for (const cat of CATEGORIES) {
-        const obj = groups[mode][cat];
-        if (obj && obj.material && obj.material.resolution) obj.material.resolution.set(w, h);
-      }
+    for (const material of model.materials) {
+      if (material.resolution) material.resolution.set(w, h);
     }
   });
 }
@@ -407,16 +562,34 @@ window.__viewer = {
   updateVisibility,
   topView() {
     const box = new THREE.Box3();
-    for (const cat of CATEGORIES) {
-      if (!state.visible[cat]) continue;
-      const obj = groups[MODES[state.modeIdx]][cat];
-      if (obj) box.expandByObject(obj);
-    }
+    for (const object of activeObjects()) box.expandByObject(object);
     if (box.isEmpty()) return;
     const centre = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
     const span = Math.max(size.x, size.z);
     camera.position.set(centre.x, centre.y + span * 1.5, centre.z + 0.01);
+    controls.target.copy(centre);
+    controls.update();
+  },
+  sideView() {
+    const box = new THREE.Box3();
+    for (const object of activeObjects()) box.expandByObject(object);
+    if (box.isEmpty()) return;
+    const centre = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const span = Math.max(size.x, size.z);
+    camera.position.set(centre.x, centre.y + span * 0.15, centre.z + span * 1.6);
+    controls.target.copy(centre);
+    controls.update();
+  },
+  bottomView() {
+    const box = new THREE.Box3();
+    for (const object of activeObjects()) box.expandByObject(object);
+    if (box.isEmpty()) return;
+    const centre = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    const span = Math.max(size.x, size.z);
+    camera.position.set(centre.x, centre.y - span * 1.5, centre.z + 0.01);
     controls.target.copy(centre);
     controls.update();
   },
@@ -426,7 +599,13 @@ window.__viewer = {
   },
   setMode(index) {
     state.modeIdx = index % MODES.length;
+    document.getElementById('modeToggle').textContent = `MODE: ${MODE_LABELS[state.modeIdx]}`;
     updateVisibility();
     autoFit();
   },
+  transparentMode() {
+    this.setMode(1);
+  },
 };
+
+
