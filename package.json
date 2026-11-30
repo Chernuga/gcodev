@@ -1,0 +1,13 @@
+{
+  "name": "gcodev",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "G-code visualiser that separates outer walls, inner walls, top and bottom surfaces, and infill",
+  "scripts": {
+    "start": "node tools/serve.mjs . 8123",
+    "test": "node --test test/",
+    "demo": "node tools/gen-demo.mjs",
+    "shot": "node tools/shot.mjs"
+  }
+}

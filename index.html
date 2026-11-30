@@ -9,74 +9,89 @@
     --bg:#071014;
     --panel: rgba(255,255,255,0.03);
     --accent:#39ff14;
-    --outer: #ff3366;
-    --infil: #00ccff;
-    --travel: #3399ff;
     --muted: rgba(255,255,255,0.6);
     --glass: rgba(255,255,255,0.05);
     --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, "Roboto Mono", monospace;
   }
-  html{height: 100vh; overflow: hidden;} 
-  body{height: 100vh; margin:0; background:var(--bg); color:var(--muted); font-family:Inter,system-ui,Segoe UI,Roboto,-apple-system; -webkit-tap-highlight-color: transparent; overflow: hidden;}
-  
+  html{height:100vh; overflow:hidden;}
+  body{
+    height:100vh; margin:0; background:var(--bg); color:var(--muted);
+    font-family:Inter,system-ui,Segoe UI,Roboto,-apple-system;
+    -webkit-tap-highlight-color: transparent; overflow:hidden;
+  }
+
   #root{height:100%;}
   .app{height:100%; display:flex; flex-direction:column; touch-action:none;}
-  
+
   .top{
     padding:10px; display:flex; gap:8px; align-items:flex-start;
     background: linear-gradient(180deg, rgba(255,255,255,0.01), transparent);
     z-index:10;
   }
-  
+
   .status-panel{
     flex:1; padding:10px; border-radius:10px;
     border:1px solid rgba(255,255,255,0.04); background:var(--panel);
     color:#eaffea; font-family:var(--mono); font-size:13px;
     box-shadow: 0 6px 30px rgba(0,0,0,0.35);
   }
-  
-  .status-panel textarea {
-    width: 100%; background: transparent; border: none; color: inherit;
-    font-family: inherit; font-size: 12px; resize: none; outline: none; margin-bottom:8px;
+
+  .status-panel textarea{
+    width:100%; background:transparent; border:none; color:inherit;
+    font-family:inherit; font-size:12px; resize:none; outline:none;
+    margin-bottom:8px; box-sizing:border-box;
   }
 
-  .stats-bar {
-    display: flex; gap: 15px; border-top: 1px solid rgba(255,255,255,0.05);
-    padding-top: 8px; color: var(--accent); font-size: 11px; flex-wrap: wrap;
+  .stats-bar{
+    display:flex; gap:15px; border-top:1px solid rgba(255,255,255,0.05);
+    padding-top:8px; color:var(--accent); font-size:11px; flex-wrap:wrap;
   }
-  .stat-val { color: #fff; margin-left: 3px; }
-  
+  .stat-val{ color:#fff; margin-left:3px; }
+
+  .stats-struct{
+    margin-top:6px; font-size:10px; color:rgba(255,255,255,0.45);
+    letter-spacing:0.02em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+
   .controls{ display:flex; flex-direction:column; gap:8px; }
   .btn{
     border-radius:10px; padding:10px 12px; background:rgba(255,255,255,0.03);
-    color:var(--accent); border:1px solid rgba(57, 255, 20, 0.2);
+    color:var(--accent); border:1px solid rgba(57,255,20,0.2);
     font-weight:700; font-size:11px; min-width:110px; cursor:pointer;
-    transition: all 0.2s; font-family: var(--mono); text-transform: uppercase;
+    transition:all 0.2s; font-family:var(--mono); text-transform:uppercase;
   }
-  .btn:hover:not(:disabled){ background: var(--accent); color: var(--bg); }
+  .btn:hover{ background:var(--accent); color:var(--bg); }
 
-  .viewer{ flex:1; position:relative; overflow: hidden; }
+  .viewer{ flex:1; position:relative; overflow:hidden; }
+
   .legend{
     position:absolute; right:12px; top:12px; padding:10px; border-radius:10px;
-    background:var(--glass); border: 1px solid rgba(255,255,255,0.05);
-    backdrop-filter: blur(10px); z-index: 10;
+    background:var(--glass); border:1px solid rgba(255,255,255,0.05);
+    backdrop-filter: blur(10px); z-index:10; min-width:132px;
   }
   .legend-item{
     display:flex; align-items:center; gap:8px; cursor:pointer;
-    padding:4px; font-size:11px; font-family: var(--mono); transition: opacity 0.2s;
+    padding:4px; font-size:11px; font-family:var(--mono);
+    transition:opacity 0.2s; user-select:none;
   }
-  .legend-item.disabled{ opacity: 0.3; }
-  .legend-color{ width:12px; height:3px; border-radius:1px; }
+  .legend-item.disabled{ opacity:0.28; }
+  .legend-color{ width:12px; height:3px; border-radius:1px; flex:none; }
+  .legend-size{ margin-left:auto; opacity:0.55; font-size:10px; }
+
   .perf-indicator{
     position:absolute; right:12px; bottom:12px;
-    color:var(--accent); font-size:10px; font-family:var(--mono); opacity: 0.5;
+    color:var(--accent); font-size:10px; font-family:var(--mono); opacity:0.5;
   }
-  #loader {
+
+  #loader{
     position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
-    background: var(--bg); border: 1px solid var(--accent); padding: 20px;
-    border-radius: 10px; display: none; z-index: 100; color: var(--accent);
-    font-family: var(--mono); box-shadow: 0 0 30px rgba(57, 255, 20, 0.2);
+    background:var(--bg); border:1px solid var(--accent); padding:20px;
+    border-radius:10px; display:none; z-index:100; color:var(--accent);
+    font-family:var(--mono); box-shadow:0 0 30px rgba(57,255,20,0.2);
+    text-align:center; max-width:80vw;
   }
+  #loader.error{ border-color:#ff3366; color:#ff6688; }
+
   #fileInput{ display:none; }
 </style>
 </head>
@@ -87,295 +102,38 @@
       <div class="status-panel">
         <textarea id="gcodeInput" rows="2" placeholder="PASTE G-CODE..."></textarea>
         <div class="stats-bar" id="statsBar">
-            <div>LAYERS:<span class="stat-val" id="statLayers">--</span></div>
-            <div>HEIGHT:<span class="stat-val" id="statH">--</span>mm</div>
-            <div>FILAMENT:<span class="stat-val" id="statLen">--</span>m</div>
-            <div>WEIGHT:<span class="stat-val" id="statWeight">--</span>g</div>
-            <div>TIME:<span class="stat-val" id="statTime">--</span></div>
+          <div>LAYERS:<span class="stat-val" id="statLayers">--</span></div>
+          <div>HEIGHT:<span class="stat-val" id="statH">--</span>mm</div>
+          <div>FILAMENT:<span class="stat-val" id="statLen">--</span>m</div>
+          <div>WEIGHT:<span class="stat-val" id="statWeight">--</span>g</div>
+          <div>TIME:<span class="stat-val" id="statTime">--</span></div>
         </div>
+        <div class="stats-struct" id="statStruct"></div>
       </div>
       <div class="controls">
-        <button class="btn" id="modeToggle">MODE: FIXED (TR)</button>
+        <button class="btn" id="modeToggle">MODE: FIXED (OPAQUE)</button>
         <button class="btn" id="importBtn">IMPORT</button>
+        <button class="btn" id="demoBtn">DEMO</button>
       </div>
     </div>
-    
+
     <div class="viewer" id="canvas-container">
-      <div id="loader">PARSING G-CODE... <span id="progress">0</span>%</div>
-      <div class="legend">
-        <div class="legend-item" id="tOuter"><div class="legend-color" style="background:var(--outer)"></div>OUTER</div>
-        <div class="legend-item" id="tInfil"><div class="legend-color" style="background:var(--infil)"></div>INFILL</div>
-        <div class="legend-item" id="tTravel"><div class="legend-color" style="background:var(--travel)"></div>TRAVEL</div>
-        <div class="legend-item" id="tGrid"><div class="legend-color" style="background:var(--accent)"></div>GRID</div>
-      </div>
-      <div class="perf-indicator" id="perfDisplay">GPU_READY</div>
+      <div id="loader"><span id="loaderText">PARSING G-CODE...</span> <span id="progress">0</span>%</div>
+      <div class="legend" id="legend"></div>
+      <div class="perf-indicator"><span id="perfDisplay">GPU_READY</span> · <span id="fpsDisplay"></span></div>
     </div>
   </div>
-  <input type="file" id="fileInput" accept=".gcode,.nc,.txt">
+  <input type="file" id="fileInput" accept=".gcode,.gco,.nc,.txt">
 </div>
 
 <script type="importmap">
-  {
-    "imports": {
-      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
-      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
-    }
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
   }
+}
 </script>
-
-<script type="module">
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
-import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
-import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-
-let scene, camera, renderer, controls, grid;
-let segments = { outer: [], infil: [], travel: [] };
-let lineGroups = { fixedTransparent: {}, fixedOpaque: {}, varTransparent: {}, varOpaque: {} };
-const modes = ['fixedTransparent', 'fixedOpaque', 'varTransparent', 'varOpaque'];
-const modeLabels = ['FIXED (TR)', 'FIXED (OPAQUE)', 'VAR (TR)', 'VAR (OPAQUE)'];
-let currentModeIdx = 0;
-
-const state = { showOuter: true, showInfil: true, showTravel: true, showGrid: true };
-const colors = { outer: 0xff3366, infil: 0x00ccff, travel: 0x3399ff };
-const outerKeywords = ['WALL-OUTER', 'WALL-INNER', 'PERIMETER', 'OUTER WALL', 'EXTERNAL PERIMETER', 'TOP SURFACE', 'BOTTOM SURFACE', 'SOLID LAYER', 'TOP FILL', 'BOTTOM FILL', 'SKIRT', 'SOLID-FILL', 'SKIN', 'BRIDGE'];
-const infilKeywords = ['INFILL', 'INTERNAL', 'SPARSE INFILL', 'SUPPORT'];
-
-function init() {
-  const container = document.getElementById('canvas-container');
-  scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x071014);
-  camera = new THREE.PerspectiveCamera(45, container.clientWidth/container.clientHeight, 0.1, 10000);
-  camera.position.set(150, 150, 150);
-  renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setSize(container.clientWidth, container.clientHeight);
-  renderer.setPixelRatio(window.devicePixelRatio);
-  container.appendChild(renderer.domElement);
-  
-  controls = new OrbitControls(camera, renderer.domElement);
-  controls.screenSpacePanning = true;
-  controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
-
-  grid = new THREE.GridHelper(200, 40, 0x39ff14, 0x112211);
-  grid.material.transparent = true; grid.material.opacity = 0.2;
-  scene.add(grid);
-  setupEventListeners();
-  animate();
-}
-
-function formatTime(seconds) {
-    if (!seconds || isNaN(seconds)) return "--";
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = Math.round(seconds % 60);
-    return h > 0 ? `${h}h ${m}m` : `${m}m ${s}s`;
-}
-
-async function parseGCode(text) {
-  const loader = document.getElementById('loader');
-  const prog = document.getElementById('progress');
-  loader.style.display = 'block';
-
-  segments = { outer: [], infil: [], travel: [] };
-  modes.forEach(m => Object.values(lineGroups[m]).forEach(g => { if(g) scene.remove(g); }));
-
-  const lines = text.split('\n');
-  let meta = { layers:0, height:0, len:0, weight:0, time:0 };
-  let hasMeta = { layers:false, height:false, len:false, weight:false, time:false };
-
-  // 1. EXTRACT HEADER/FOOTER METADATA (Aggressive scan)
-  lines.forEach(line => {
-    const l = line.toUpperCase().trim();
-    if (!l.startsWith(';')) return;
-
-    // Time
-    if (l.includes('TIME:')) { meta.time = parseFloat(l.split(':')[1]); hasMeta.time = true; }
-    if (l.includes('MODEL PRINTING TIME:')) {
-      const timeStr = l.split(':')[1].toLowerCase();
-      const mMatch = timeStr.match(/(\d+)m/);
-      const sMatch = timeStr.match(/(\d+)s/);
-      meta.time = (mMatch ? parseInt(mMatch[1]) * 60 : 0) + (sMatch ? parseInt(sMatch[1]) : 0);
-      hasMeta.time = true;
-    }
-
-    // Filament Used (Creality typically reports in meters with 'm')
-    if (l.includes('FILAMENT USED:')) {
-      let val = l.split(':')[1].replace('M', '').trim();
-      meta.len = parseFloat(val); hasMeta.len = true;
-    }
-    // Bambu filament length (reported in mm)
-    if (l.includes('TOTAL FILAMENT LENGTH [MM]')) {
-      meta.len = parseFloat(l.split(':')[1]) / 1000; hasMeta.len = true;
-    }
-
-    // Weight
-    if (l.includes('TOTAL FILAMENT WEIGHT [G]')) { meta.weight = parseFloat(l.split(':')[1]); hasMeta.weight = true; }
-
-    // Layer Info
-    if (l.includes('LAYER HEIGHT:')) { meta.height = parseFloat(l.split(':')[1]); hasMeta.height = true; }
-    if (l.includes('TOTAL LAYER NUMBER:')) { meta.layers = parseInt(l.split(':')[1]); hasMeta.layers = true; }
-    if (l.includes('MAX_Z_HEIGHT:')) { meta.maxZ = parseFloat(l.split(':')[1]); }
-  });
-
-  // Calculate layer height from maxZ if specific "Layer height" comment is missing
-  if (!hasMeta.height && meta.maxZ && meta.layers) {
-    meta.height = meta.maxZ / meta.layers;
-    hasMeta.height = true;
-  }
-
-  // 2. GEOMETRY PARSING
-  let cx = 0, cy = 0, cz = 0, ce = 0, totalE = 0;
-  let zExtruded = new Set();
-  let currentType = 'infil';
-  let absPos = true, absExt = true;
-
-  for (let idx = 0; idx < lines.length; idx++) {
-    const lText = lines[idx];
-    if (!lText) continue;
-    const commentIdx = lText.indexOf(';');
-    const comment = commentIdx >= 0 ? lText.substring(commentIdx + 1).toUpperCase() : '';
-    let line = (commentIdx >= 0 ? lText.substring(0, commentIdx) : lText).trim().toUpperCase();
-
-    if (comment) {
-      if (outerKeywords.some(kw => comment.includes(kw))) currentType = 'outer';
-      else if (infilKeywords.some(kw => comment.includes(kw))) currentType = 'infil';
-    }
-
-    const tokens = line.split(/\s+/);
-    const cmd = tokens[0];
-    const params = {};
-    for (let t = 1; t < tokens.length; t++) {
-      const k = tokens[t][0];
-      const v = parseFloat(tokens[t].substring(1));
-      if (!isNaN(v)) params[k] = v;
-    }
-
-    if (cmd === 'G0' || cmd === 'G1' || cmd === 'G2' || cmd === 'G3') {
-      const nx = 'X' in params ? (absPos ? params.X : cx + params.X) : cx;
-      const ny = 'Y' in params ? (absPos ? params.Y : cy + params.Y) : cy;
-      const nz = 'Z' in params ? (absPos ? params.Z : cz + params.Z) : cz;
-      
-      let hasExt = false;
-      if ('E' in params) {
-        const targetE = absExt ? params.E : ce + params.E;
-        const deltaE = targetE - ce;
-        if (deltaE > 0.0001) { hasExt = true; totalE += deltaE; }
-        ce = targetE;
-      }
-      
-      if (hasExt && nz > 0) zExtruded.add(nz.toFixed(3));
-      const type = hasExt ? currentType : 'travel';
-
-      if (cmd === 'G2' || cmd === 'G3') {
-        const arcPts = calculateArcPoints({x:cx, y:cy, z:cz}, {x:nx, y:ny, z:nz}, params.I||0, params.J||0, cmd === 'G2');
-        for(let p=0; p < arcPts.length - 1; p++) segments[type].push(arcPts[p].x, arcPts[p].z, -arcPts[p].y, arcPts[p+1].x, arcPts[p+1].z, -arcPts[p+1].y);
-      } else {
-        segments[type].push(cx, cz, -cy, nx, nz, -ny);
-      }
-      cx = nx; cy = ny; cz = nz;
-    } 
-    else if (cmd === 'G90') absPos = true;
-    else if (cmd === 'G91') absPos = false;
-    else if (cmd === 'M82') absExt = true;
-    else if (cmd === 'M83') absExt = false;
-
-    if (idx % 50000 === 0) {
-      prog.innerText = Math.floor((idx/lines.length)*100);
-      await new Promise(r => setTimeout(r, 0));
-    }
-  }
-
-  // 3. UI UPDATE
-  const calcLen = totalE / 1000;
-  document.getElementById('statLayers').innerText = hasMeta.layers ? meta.layers : zExtruded.size;
-  document.getElementById('statH').innerText = (hasMeta.height ? meta.height : 0.2).toFixed(2);
-  document.getElementById('statLen').innerText = (hasMeta.len ? meta.len : calcLen).toFixed(2);
-  document.getElementById('statWeight').innerText = hasMeta.weight ? Math.round(meta.weight) : Math.round(calcLen * 100 * Math.PI * Math.pow(0.0875, 2) * 1.25);
-  document.getElementById('statTime').innerText = formatTime(meta.time);
-
-  renderToGPU();
-  loader.style.display = 'none';
-}
-
-function calculateArcPoints(s, e, i, j, cw) {
-  const cX = s.x + i, cY = s.y + j, r = Math.sqrt(i*i + j*j);
-  if (r < 0.001) return [s, e];
-  const sA = Math.atan2(s.y - cY, s.x - cX), eA = Math.atan2(e.y - cY, e.x - cX);
-  let d = eA - sA;
-  if (cw && d > 0) d -= Math.PI * 2; else if (!cw && d < 0) d += Math.PI * 2;
-  const pts = [];
-  for (let step = 0; step <= 18; step++) {
-    const t = step / 18, a = sA + d * t;
-    pts.push({ x: cX + Math.cos(a) * r, y: cY + Math.sin(a) * r, z: s.z + (e.z - s.z) * t });
-  }
-  return pts;
-}
-
-function renderToGPU() {
-  const res = new THREE.Vector2(window.innerWidth, window.innerHeight);
-  Object.keys(segments).forEach(key => {
-    if (segments[key].length === 0) return;
-    const gF = new LineSegmentsGeometry(); gF.setPositions(segments[key]);
-    const gV = new THREE.BufferGeometry(); gV.setAttribute('position', new THREE.Float32BufferAttribute(segments[key], 3));
-    lineGroups.fixedTransparent[key] = new LineSegments2(gF, new LineMaterial({ color: colors[key], linewidth: 0.2, worldUnits: true, transparent: true, opacity: 0.4, depthWrite: false, resolution: res }));
-    lineGroups.fixedOpaque[key] = new LineSegments2(gF, new LineMaterial({ color: colors[key], linewidth: 0.2, worldUnits: true, resolution: res }));
-    lineGroups.varTransparent[key] = new THREE.LineSegments(gV, new THREE.LineBasicMaterial({ color: colors[key], transparent: true, opacity: 0.5 }));
-    lineGroups.varOpaque[key] = new THREE.LineSegments(gV, new THREE.LineBasicMaterial({ color: colors[key] }));
-  });
-  updateVisibility(); autoFit();
-}
-
-function updateVisibility() {
-  modes.forEach(m => Object.keys(lineGroups[m]).forEach(k => {
-    const obj = lineGroups[m][k];
-    if (obj) { scene.remove(obj); if (m === modes[currentModeIdx] && state[`show${k[0].toUpperCase()+k.slice(1)}`]) scene.add(obj); }
-  }));
-}
-
-function autoFit() {
-  const box = new THREE.Box3();
-  Object.values(lineGroups[modes[currentModeIdx]]).forEach(g => { if(g) box.expandByObject(g); });
-  if (box.isEmpty()) return;
-  const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()), m = Math.max(s.x, s.y, s.z);
-  camera.position.set(c.x + m, c.y + m, c.z + m); controls.target.copy(c); controls.update();
-}
-
-function setupEventListeners() {
-  document.getElementById('importBtn').onclick = () => document.getElementById('fileInput').click();
-  document.getElementById('fileInput').onchange = (e) => {
-    const f = e.target.files[0];
-    if (f) { const r = new FileReader(); r.onload = (ev) => parseGCode(ev.target.result); r.readAsText(f); }
-  };
-  document.getElementById('modeToggle').onclick = (e) => {
-    currentModeIdx = (currentModeIdx + 1) % modes.length;
-    e.currentTarget.innerText = `MODE: ${modeLabels[currentModeIdx]}`;
-    updateVisibility();
-  };
-  ['tOuter', 'tInfil', 'tTravel', 'tGrid'].forEach(id => {
-    const key = `show${id.slice(1)}`;
-    document.getElementById(id).onclick = (e) => {
-      state[key] = !state[key]; if (id === 'tGrid') grid.visible = state[key];
-      updateVisibility(); e.currentTarget.classList.toggle('disabled', !state[key]);
-    };
-  });
-  window.addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    modes.forEach(m => Object.values(lineGroups[m]).forEach(g => { if (g?.material?.resolution) g.material.resolution.set(window.innerWidth, window.innerHeight); }));
-  });
-}
-
-let lastT = 0;
-function animate(t) {
-  requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera);
-  if (t % 500 < 20) {
-    const fps = Math.round(1000/(t-lastT)) || 60;
-    document.getElementById('perfDisplay').innerText = `${fps} FPS`;
-  }
-  lastT = t;
-}
-init();
-</script>
+<script type="module" src="./src/app.js"></script>
 </body>
 </html>

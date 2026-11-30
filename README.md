@@ -1,0 +1,75 @@
+# G-code Visualiser
+
+A browser-based G-code viewer that separates a print into its actual structures instead of
+drawing one undifferentiated blob of extrusion.
+
+![preview](docs/preview.png)
+
+## What it shows
+
+| Category | Colour | Meaning |
+| --- | --- | --- |
+| Outer wall | red | external perimeter / outer wall |
+| Inner wall | orange | inner perimeters, walls facing an internal void |
+| Top | yellow | solid surface exposed to air above |
+| Bottom | purple | solid surface exposed below |
+| Infill | cyan | sparse infill, internal solid infill, gap fill |
+| Travel | blue | non-extruding moves |
+
+Each category can be toggled from the legend, and the viewer reports how many metres of
+filament went into each one.
+
+## How the structure is decided
+
+1. **Slicer comments first.** `;TYPE:` (PrusaSlicer, SuperSlicer, Cura) and `; FEATURE:`
+   (OrcaSlicer, Bambu Studio) values are normalised and looked up in a table, so
+   `WALL-OUTER`, `Outer wall`, `External perimeter` and `Perimeters` all land in the right
+   bucket. Simplify3D's `; feature outer perimeter` style is handled too.
+2. **Ambiguous solid fills are resolved geometrically.** PrusaSlicer only writes
+   `;TYPE:Solid infill`, and Cura only writes `;TYPE:SKIN`, so the parser builds a
+   per-layer occupancy grid and checks whether there is material directly above and below
+   each segment. No material below → bottom, none above → top, material on both sides →
+   internal solid infill.
+3. **Walls fall back to loop detection.** Perimeter walls are printed as closed loops while
+   infill is printed as open runs, so for files without structure comments a closed
+   extrusion path becomes a wall. Nested loops are inner walls.
+
+Only the layer that is actually exposed counts as top or bottom; the solid layers behind it
+are internal solid infill, which is why a "3 top/bottom layers" print shows one top surface
+and one bottom surface.
+
+## Performance
+
+The parser scans lines with a hand-written number reader rather than `split()` + `parseFloat()`
+per token, stores geometry in growable `Float32Array` buffers, and only builds occupancy
+grids for layers that actually contain ambiguous fills. The included 24-layer demo parses in
+about 20 ms.
+
+## Running locally
+
+```bash
+npm start          # http://127.0.0.1:8123
+npm test           # parser unit tests
+npm run demo       # regenerate samples/demo.gcode
+```
+
+Open `http://127.0.0.1:8123/?url=samples/demo.gcode` to load a model directly, or click
+**DEMO**. Any CORS-readable URL works with `?url=`.
+
+## Layout
+
+```
+index.html        markup + styles
+src/parser.js     G-code parsing and structure classification
+src/app.js        three.js viewer, legend, statistics
+test/             parser unit tests
+tools/            demo generator, static server, CDP screenshot helper
+```
+
+## Known limits
+
+- Top/bottom is "exposed surface", not "part of the top/bottom shell". A top shell three
+  layers thick has exactly one top surface.
+- Geometric loop detection is a heuristic: a deliberately closed infill pattern (for
+  example concentric infill) would be read as a wall when the file has no type comments.
+- Arcs (`G2`/`G3`) are expanded to line segments; `R`-form arcs are supported alongside `I`/`J`.
