@@ -183,6 +183,7 @@ function updateVisibility() {
 function autoFit() {
   const box = new THREE.Box3();
   for (const cat of CATEGORIES) {
+    if (!state.visible[cat]) continue;
     const obj = groups[MODES[state.modeIdx]][cat];
     if (obj) box.expandByObject(obj);
   }
@@ -407,6 +408,7 @@ window.__viewer = {
   topView() {
     const box = new THREE.Box3();
     for (const cat of CATEGORIES) {
+      if (!state.visible[cat]) continue;
       const obj = groups[MODES[state.modeIdx]][cat];
       if (obj) box.expandByObject(obj);
     }

@@ -270,6 +270,15 @@ test('parses a human formatted printing time', async () => {
   assert.equal(stats.time, 3600 + 120 + 3);
 });
 
+test('windows CRLF line endings parse identically', async () => {
+  const gcode = buildCube({ style: 'prusa' }).replace(/\n/g, '\r\n');
+  const { segments } = await parseGCode(gcode);
+
+  assert.equal(count(segments, 'outer'), 12);
+  assert.equal(count(segments, 'top'), 19);
+  assert.equal(count(segments, 'bottom'), 19);
+});
+
 test('every category is always present', async () => {
   const { segments } = await parseGCode('G1 X1 Y1 E1');
   for (const key of ['outer', 'inner', 'top', 'bottom', 'infill', 'travel']) {
