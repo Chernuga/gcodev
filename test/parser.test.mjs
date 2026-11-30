@@ -279,6 +279,59 @@ test('windows CRLF line endings parse identically', async () => {
   assert.equal(count(segments, 'bottom'), 19);
 });
 
+test('a thin wall standing on a surface does not hide that top surface', async () => {
+  // Reproduces the UM2 Bowden clip: a narrow solid flange with a wall running
+  // along both of its edges. The wall above must not mark the whole flange as
+  // "covered", or the part ends up with no top surface at all.
+  const lines = ['G90', 'M82'];
+  let e = 0;
+  let px = 0;
+  let py = 0;
+
+  const move = (x, y) => {
+    e += Math.hypot(x - px, y - py) * 0.04;
+    lines.push(`G1 X${x} Y${y} E${e.toFixed(5)}`);
+    px = x;
+    py = y;
+  };
+  const jump = (x, y) => {
+    lines.push(`G0 X${x} Y${y}`);
+    px = x;
+    py = y;
+  };
+  const square = () => {
+    jump(0, 0);
+    move(20, 0);
+    move(20, 20);
+    move(0, 20);
+    move(0, 0);
+  };
+  const flange = () => {
+    for (let y = 1; y <= 19; y++) { jump(9, y); move(11, y); }
+  };
+
+  for (let layer = 0; layer < 3; layer++) {
+    lines.push(`G1 Z${(0.2 + layer * 0.2).toFixed(2)}`);
+    lines.push(';TYPE:WALL-OUTER');
+    square();
+    if (layer < 2) {
+      lines.push(';TYPE:SKIN');
+      flange();
+    } else {
+      // A rib standing on each edge of the flange.
+      lines.push(';TYPE:WALL-OUTER');
+      jump(9, 0); move(9, 20);
+      jump(11, 0); move(11, 20);
+    }
+  }
+
+  const { segments } = await parseGCode(lines.join('\n'));
+
+  assert.equal(count(segments, 'bottom'), 19, 'first flange layer is the bottom');
+  assert.equal(count(segments, 'top'), 19, 'second flange layer is the top, despite the ribs above');
+  assert.equal(count(segments, 'infill'), 0, 'no flange segment is treated as buried');
+});
+
 test('layerInfo ranges cover every segment', async () => {
   const { segments, layerInfo } = await parseGCode(buildCube({ style: 'prusa' }));
 

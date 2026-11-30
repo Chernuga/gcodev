@@ -285,8 +285,16 @@ function arcPoints(sx, sy, sz, ex, ey, ez, cx, cy, clockwise) {
  * Layer occupancy grid (used for top/bottom + wall inference)
  * ------------------------------------------------------------------ */
 
-const GRID_CELL = 1.0; // mm
-const GRID_PAD = 2; // cells of padding around the layer bounds
+const GRID_CELL = 0.5; // mm
+const GRID_PAD = 4; // cells of padding around the layer bounds
+
+// Neighbour tests: how finely a segment is sampled, how wide the probe is, and
+// how much of a segment must be covered for the layer above/below to count.
+// The probe is deliberately about one extrusion width: something standing ON a
+// surface (a wall, a rib) must not turn the whole surface into "not top".
+const NEIGHBOUR_RADIUS = 0; // in grid cells, so ~0.5 mm
+const COVERAGE_SAMPLES = 9;
+const COVERAGE_THRESHOLD = 0.5;
 
 function buildGrid(layer) {
   const coords = layer.coords.a;
@@ -346,6 +354,24 @@ function occupiedNear(grid, x, y, radius) {
     }
   }
   return false;
+}
+
+/**
+ * Fraction of a segment with material in the neighbouring layer.
+ *
+ * This has to be a ratio, not a yes/no probe. A thin wall standing on top of a
+ * surface (an arm, a rib, a boss) would otherwise mark the whole surface below
+ * it as "covered", which is how a part whose top is mostly open air ends up
+ * with no top surface at all.
+ */
+function neighbourCoverage(grid, x1, y1, x2, y2) {
+  if (!grid) return 0;
+  let hits = 0;
+  for (let i = 0; i < COVERAGE_SAMPLES; i++) {
+    const t = (i + 0.5) / COVERAGE_SAMPLES;
+    if (occupiedNear(grid, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, NEIGHBOUR_RADIUS)) hits++;
+  }
+  return hits / COVERAGE_SAMPLES;
 }
 
 /* ------------------------------------------------------------------ *
@@ -714,12 +740,10 @@ export async function parseGCode(text, options = {}) {
       if (h === HINT.AUTO && loopOf !== null && loopOf[k] !== 0xffff) {
         category = loopDepth[loopOf[k]] === 0 ? 'outer' : 'inner';
       } else if (h === HINT.SOLID || h === HINT.AUTO) {
-        const mx = (coords[s] + coords[s + 3]) * 0.5;
-        const my = (coords[s + 1] + coords[s + 4]) * 0.5;
-        const hasAbove = occupiedNear(above, mx, my, 2);
-        const hasBelow = occupiedNear(below, mx, my, 2);
-        if (!hasBelow) category = 'bottom';
-        else if (!hasAbove) category = 'top';
+        const coverAbove = neighbourCoverage(above, coords[s], coords[s + 1], coords[s + 3], coords[s + 4]);
+        const coverBelow = neighbourCoverage(below, coords[s], coords[s + 1], coords[s + 3], coords[s + 4]);
+        if (coverBelow < COVERAGE_THRESHOLD) category = 'bottom';
+        else if (coverAbove < COVERAGE_THRESHOLD) category = 'top';
         else category = 'infill';
       } else {
         category = HINT_TO_CATEGORY[h];

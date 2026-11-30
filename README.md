@@ -27,9 +27,12 @@ filament went into each one.
    bucket. Simplify3D's `; feature outer perimeter` style is handled too.
 2. **Ambiguous solid fills are resolved geometrically.** PrusaSlicer only writes
    `;TYPE:Solid infill`, and Cura only writes `;TYPE:SKIN`, so the parser builds a
-   per-layer occupancy grid and checks whether there is material directly above and below
-   each segment. No material below → bottom, none above → top, material on both sides →
-   internal solid infill.
+   0.5 mm per-layer occupancy grid and measures how much of each segment has material
+   above and below. Mostly uncovered below → bottom, mostly uncovered above → top,
+   covered on both sides → internal solid infill. Coverage is a ratio sampled along
+   the segment, not a "is anything nearby?" probe: a thin wall or rib standing on a
+   surface only shadows the strip directly beneath it instead of denying the whole
+   surface.
 3. **Walls fall back to loop detection.** Perimeter walls are printed as closed loops while
    infill is printed as open runs, so for files without structure comments a closed
    extrusion path becomes a wall. Nested loops are inner walls.
