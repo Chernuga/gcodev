@@ -4,6 +4,7 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { CATEGORIES, parseGCode } from './parser.js';
+import { PRINT_ORDERS, generateReorderedGCode } from './reorder.js';
 
 /**
  * Visual style per structure. Widths are in millimetres (worldUnits), so a wall
@@ -46,6 +47,9 @@ const state = {
   segments: {},
   layerInfo: [],
   lengths: {},
+  parsedResult: null,
+  parsedText: '',
+  fileName: '',
 };
 
 /* ------------------------------------------------------------------ *
@@ -416,6 +420,17 @@ function updateStats(result) {
   const perf = document.getElementById('perfDisplay');
   if (perf) perf.textContent = `PARSED IN ${s.durationMs}ms`;
 
+  const resolution = s.resolution;
+  if (resolution) {
+    const total = resolution.byComment + resolution.byGeometry + resolution.byTopology || 1;
+    const pct = (n) => Math.round((n / total) * 100);
+    document.getElementById('statResolution').textContent =
+      `SYNTAX: ${resolution.slicer.toUpperCase()} (${resolution.dialect})` +
+      `  ·  COMMENT ${pct(resolution.byComment)}%` +
+      `  ·  GEOMETRY ${pct(resolution.byGeometry)}%` +
+      `  ·  WALLS ${pct(resolution.byTopology)}%`;
+  }
+
   document.body.dataset.layerCount = String(s.layers);
 }
 
@@ -449,6 +464,7 @@ async function loadText(text, name) {
 
   try {
     const result = await parseGCode(text, {
+      collect: true,
       onProgress: (f) => {
         document.getElementById('progress').textContent = String(Math.floor(f * 100));
       },
@@ -456,6 +472,9 @@ async function loadText(text, name) {
 
     state.segments = result.segments;
     state.layerInfo = result.layerInfo;
+    state.parsedResult = result;
+    state.parsedText = text;
+    state.fileName = name || 'print.gcode';
     clearModel();
     buildModel();
     updateVisibility();
@@ -487,6 +506,41 @@ function loadDemo() {
   return loadFromUrl('samples/demo.gcode');
 }
 
+function downloadText(filename, text) {
+  const blob = new Blob([text], { type: 'text/plain' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function exportReordered() {
+  const select = document.getElementById('orderSelect');
+  const option = PRINT_ORDERS[select.selectedIndex] || PRINT_ORDERS[0];
+
+  if (!state.parsedResult || !state.parsedResult.layers) {
+    showError('LOAD A G-CODE FILE BEFORE EXPORTING');
+    return;
+  }
+
+  try {
+    const gcode = generateReorderedGCode({
+      text: state.parsedText,
+      parsed: state.parsedResult,
+      order: option.order,
+    });
+    const base = (state.fileName || 'print').replace(/\.(gcode|gco|nc|txt)$/i, '');
+    downloadText(`${base}-${option.id}.gcode`, gcode);
+  } catch (err) {
+    console.error(err);
+    showError('EXPORT FAILED: ' + (err && err.message ? err.message : String(err)));
+  }
+}
+
 /* ------------------------------------------------------------------ *
  * UI
  * ------------------------------------------------------------------ */
@@ -497,6 +551,15 @@ function bindUI() {
   });
 
   document.getElementById('demoBtn').addEventListener('click', () => loadDemo());
+
+  const orderSelect = document.getElementById('orderSelect');
+  for (const option of PRINT_ORDERS) {
+    const element = document.createElement('option');
+    element.value = option.id;
+    element.textContent = option.label;
+    orderSelect.appendChild(element);
+  }
+  document.getElementById('exportBtn').addEventListener('click', exportReordered);
 
   document.getElementById('fileInput').addEventListener('change', (event) => {
     const file = event.target.files && event.target.files[0];
@@ -603,6 +666,7 @@ window.__viewer = {
     updateVisibility();
     autoFit();
   },
+  export: exportReordered,
   transparentMode() {
     this.setMode(1);
   },

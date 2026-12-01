@@ -21,25 +21,45 @@ filament went into each one.
 
 ## How the structure is decided
 
-1. **Slicer comments first.** `;TYPE:` (PrusaSlicer, SuperSlicer, Cura) and `; FEATURE:`
-   (OrcaSlicer, Bambu Studio) values are normalised and looked up in a table, so
-   `WALL-OUTER`, `Outer wall`, `External perimeter` and `Perimeters` all land in the right
-   bucket. Simplify3D's `; feature outer perimeter` style is handled too.
-2. **Ambiguous solid fills are resolved geometrically.** PrusaSlicer only writes
-   `;TYPE:Solid infill`, and Cura only writes `;TYPE:SKIN`, so the parser builds a
-   0.5 mm per-layer occupancy grid and measures how much of each segment has material
-   above and below. Mostly uncovered below → bottom, mostly uncovered above → top,
-   covered on both sides → internal solid infill. Coverage is a ratio sampled along
-   the segment, not a "is anything nearby?" probe: a thin wall or rib standing on a
-   surface only shadows the strip directly beneath it instead of denying the whole
-   surface.
-3. **Walls fall back to loop detection.** Perimeter walls are printed as closed loops while
-   infill is printed as open runs, so for files without structure comments a closed
-   extrusion path becomes a wall. Nested loops are inner walls.
+Resolution is an explicit three-stage pipeline, and the UI reports the split:
+
+1. **Syntax.** The header names the slicer (`PrusaSlicer`, `Cura`, `OrcaSlicer`,
+   `Bambu Studio`, `Simplify3D`, `KISSlicer`, SuperSlicer), falling back to sniffing the
+   comment vocabulary (`;TYPE:` vs `; FEATURE:` vs `; feature …`). This decides which
+   comment dialect stage 2 should expect.
+2. **Comments.** The encoded features are read through a normalised table, so
+   `WALL-OUTER`, `Outer wall`, `External perimeter` and `Perimeter` all resolve to "wall",
+   and `SKIN`, `SOLID INFILL`, `Top surface` resolve to their features. Cura's `SKIN` and
+   Prusa's `Solid infill` mean *solid fill of unknown height*, so they are passed on.
+3. **Geometry**, only for what stage 2 could not finish:
+   - **walls vs fill**: closed extrusion loops are walls (used when a file has no wall comments);
+   - **top/bottom**: a 0.5 mm occupancy grid measures how much of each segment has material
+     above and below it;
+   - **outer vs inner**: a flood fill from air through wall material marks every wall that
+     can reach air.
+
+The last point is the important one: outer/inner is topological, never the slicer's label.
+A wall that is 2, 3 or 6 perimeters thick is one wall and all of it is **outer**; only a wall
+sealed inside material (no path to air) is **inner**. In practice that makes inner walls rare —
+they show up on parts with genuinely enclosed wall runs.
 
 Only the layer that is actually exposed counts as top or bottom; the solid layers behind it
 are internal solid infill, which is why a "3 top/bottom layers" print shows one top surface
 and one bottom surface.
+
+## Re-ordering the print
+
+The order selector re-sequences each layer into Infill, Outer wall and Inner wall in any of the
+six orders. Top and bottom solid fill travel with Infill, keeping their relative order.
+
+**EXPORT** writes a complete G-code file: the original header/start block and footer/end block
+are kept, every other line is regenerated in the chosen order with new travel moves between
+paths. The rewrite switches to relative extrusion (`M83`) so each segment keeps exactly the
+filament it had in the source, and it re-uses the slicer's own retraction settings (detected from
+bare `G1 E-…` moves) on travels longer than 2 mm.
+
+The exported file re-parses to the same structure as the original — same wall, top, bottom and
+infill segment counts — so what you see is what you get.
 
 ## Transparency and draw order
 

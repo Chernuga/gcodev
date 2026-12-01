@@ -118,7 +118,9 @@ const diag = await send('Runtime.evaluate', {
     loader: (document.getElementById('loaderText')||{}).textContent,
     loaderVisible: (document.getElementById('loader')||{}).style?.display,
     stats: (document.getElementById('statStruct')||{}).textContent,
-    legend: [...document.querySelectorAll('.legend-item')].map(n => n.textContent.trim())
+    legend: [...document.querySelectorAll('.legend-item')].map(n => n.textContent.trim()),
+    resolution: (document.getElementById('statResolution')||{}).textContent || null,
+    orders: (document.getElementById('orderSelect')||{}).options ? document.getElementById('orderSelect').options.length : null
   })`,
   returnByValue: true,
 });

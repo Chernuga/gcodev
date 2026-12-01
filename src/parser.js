@@ -18,11 +18,10 @@
 
 export const CATEGORIES = ['outer', 'inner', 'top', 'bottom', 'infill', 'travel'];
 
-/** Internal per-segment labels (kept as small ints for compact per-layer arrays). */
 export const HINT = {
-  AUTO: 0, // no comment told us anything -> resolve geometrically
-  OUTER: 1,
-  INNER: 2,
+  AUTO: 0, // nothing told us -> resolve geometrically
+  OUTER: 1, // a wall; the label is a hint, the category comes from topology
+  INNER: 2, // a wall; same
   TOP: 3,
   BOTTOM: 4,
   SOLID: 5, // "solid infill" / "skin": top or bottom, decided by neighbours
@@ -31,8 +30,6 @@ export const HINT = {
 };
 
 const HINT_TO_CATEGORY = {
-  [HINT.OUTER]: 'outer',
-  [HINT.INNER]: 'inner',
   [HINT.TOP]: 'top',
   [HINT.BOTTOM]: 'bottom',
   [HINT.INFILL]: 'infill',
@@ -48,6 +45,9 @@ function def(hint, names) {
   for (const name of names) TYPE_TABLE.set(name, hint);
 }
 
+// All slicer wall labels are kept, but only as evidence that a segment IS a wall.
+// WALL-OUTER and WALL-INNER both mean "perimeter"; outer vs inner is decided later
+// by topology, so a thick multi-perimeter wall counts as one outer wall.
 def(HINT.OUTER, [
   'WALL OUTER', 'OUTER WALL', 'OUTER PERIMETER', 'EXTERNAL PERIMETER',
   'EXTERNAL WALL', 'WALL EXTERNAL', 'PERIMETER OUTER', 'OVERHANG WALL',
@@ -296,7 +296,7 @@ const NEIGHBOUR_RADIUS = 0; // in grid cells, so ~0.5 mm
 const COVERAGE_SAMPLES = 9;
 const COVERAGE_THRESHOLD = 0.5;
 
-function buildGrid(layer) {
+function buildGrid(layer, wallMask) {
   const coords = layer.coords.a;
   const n = layer.coords.n;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -320,37 +320,122 @@ function buildGrid(layer) {
   const y0 = minY - GRID_PAD * cell;
   const w = Math.max(1, Math.ceil((maxX - minX) / cell) + GRID_PAD * 2 + 1);
   const h = Math.max(1, Math.ceil((maxY - minY) / cell) + GRID_PAD * 2 + 1);
-  const data = new Uint8Array(w * h);
+  const material = new Uint8Array(w * h);
+  const wall = wallMask ? new Uint8Array(w * h) : null;
   const step = cell * 0.5;
 
-  for (let i = 0; i < n; i += 6) {
+  for (let i = 0, k = 0; i < n; i += 6, k++) {
     const x1 = coords[i], y1 = coords[i + 1];
     const dx = coords[i + 3] - x1;
     const dy = coords[i + 4] - y1;
     const len = Math.sqrt(dx * dx + dy * dy);
     const steps = len < step ? 1 : Math.ceil(len / step);
+    const isWallSegment = wallMask !== null && wallMask[k] === 1;
     for (let s = 0; s <= steps; s++) {
       const t = s / steps;
       const gx = ((x1 + dx * t - x0) / cell) | 0;
       const gy = ((y1 + dy * t - y0) / cell) | 0;
-      if (gx >= 0 && gx < w && gy >= 0 && gy < h) data[gy * w + gx] = 1;
+      if (gx >= 0 && gx < w && gy >= 0 && gy < h) {
+        const index = gy * w + gx;
+        material[index] = 1;
+        if (isWallSegment) wall[index] = 1;
+      }
     }
   }
 
-  return { data, w, h, x0, y0, cell };
+  return { material, wall, w, h, x0, y0, cell };
 }
 
-function occupiedNear(grid, x, y, radius) {
-  if (!grid) return false;
+/** 3x3 dilation: closes sub-cell gaps so a wall band reads as one solid strip. */
+function dilate(mask, w, h) {
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      if (!mask[row + x]) continue;
+      const yLo = y > 0 ? y - 1 : 0;
+      const yHi = y < h - 1 ? y + 1 : h - 1;
+      const xLo = x > 0 ? x - 1 : 0;
+      const xHi = x < w - 1 ? x + 1 : w - 1;
+      for (let yy = yLo; yy <= yHi; yy++) {
+        const r = yy * w;
+        for (let xx = xLo; xx <= xHi; xx++) out[r + xx] = 1;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Wall cells reachable from air without leaving wall material.
+ *
+ * "Outer" is a property of the wall as a whole, not of a single loop: in a 2, 3 or
+ * 6 perimeter wall the inner loops are wall material all the way to the air, so a
+ * flood fill through wall cells marks the entire thick wall as outer. Only a wall
+ * sealed inside material stays unmarked, and that is the inner wall.
+ */
+function outerWallCells(grid) {
+  const { material, wall, w, h } = grid;
+  if (!wall) return null;
+
+  const solid = dilate(material, w, h);
+  const wallDilated = dilate(wall, w, h);
+  const size = w * h;
+  const seen = new Uint8Array(size);
+  const stack = [];
+
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      const index = row + x;
+      if (!wallDilated[index] || seen[index]) continue;
+
+      let touchesAir = false;
+      const yLo = y > 0 ? y - 1 : 0;
+      const yHi = y < h - 1 ? y + 1 : h - 1;
+      const xLo = x > 0 ? x - 1 : 0;
+      const xHi = x < w - 1 ? x + 1 : w - 1;
+      for (let yy = yLo; yy <= yHi && !touchesAir; yy++) {
+        const r = yy * w;
+        for (let xx = xLo; xx <= xHi; xx++) {
+          if (!solid[r + xx]) { touchesAir = true; break; }
+        }
+      }
+      if (touchesAir) { seen[index] = 1; stack.push(index); }
+    }
+  }
+
+  while (stack.length > 0) {
+    const index = stack.pop();
+    const x = index % w;
+    const y = (index / w) | 0;
+    const yLo = y > 0 ? y - 1 : 0;
+    const yHi = y < h - 1 ? y + 1 : h - 1;
+    const xLo = x > 0 ? x - 1 : 0;
+    const xHi = x < w - 1 ? x + 1 : w - 1;
+    for (let yy = yLo; yy <= yHi; yy++) {
+      const r = yy * w;
+      for (let xx = xLo; xx <= xHi; xx++) {
+        const j = r + xx;
+        if (wallDilated[j] && !seen[j]) { seen[j] = 1; stack.push(j); }
+      }
+    }
+  }
+
+  return seen;
+}
+
+function occupiedNear(grid, mask, x, y, radius) {
+  if (!grid || !mask) return false;
   const cx = ((x - grid.x0) / grid.cell) | 0;
   const cy = ((y - grid.y0) / grid.cell) | 0;
-  const { data, w, h } = grid;
+  const { w, h } = grid;
   const xLo = Math.max(0, cx - radius), xHi = Math.min(w - 1, cx + radius);
   const yLo = Math.max(0, cy - radius), yHi = Math.min(h - 1, cy + radius);
   for (let gy = yLo; gy <= yHi; gy++) {
     const row = gy * w;
     for (let gx = xLo; gx <= xHi; gx++) {
-      if (data[row + gx]) return true;
+      if (mask[row + gx]) return true;
     }
   }
   return false;
@@ -369,7 +454,7 @@ function neighbourCoverage(grid, x1, y1, x2, y2) {
   let hits = 0;
   for (let i = 0; i < COVERAGE_SAMPLES; i++) {
     const t = (i + 0.5) / COVERAGE_SAMPLES;
-    if (occupiedNear(grid, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, NEIGHBOUR_RADIUS)) hits++;
+    if (occupiedNear(grid, grid.material, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, NEIGHBOUR_RADIUS)) hits++;
   }
   return hits / COVERAGE_SAMPLES;
 }
@@ -442,6 +527,86 @@ function readMeta(c, meta) {
 }
 
 /* ------------------------------------------------------------------ *
+ * Stage 1: syntax recognition
+ * ------------------------------------------------------------------ */
+
+const SLICER_SIGNATURES = [
+  { id: 'prusaslicer', name: 'PrusaSlicer', dialect: 'TYPE:', re: /PRUSASLICER/ },
+  { id: 'superslicer', name: 'SuperSlicer', dialect: 'TYPE:', re: /SUPERSLICER/ },
+  { id: 'orcaslicer', name: 'OrcaSlicer', dialect: 'FEATURE:', re: /ORCASLICER/ },
+  { id: 'bambu', name: 'Bambu Studio', dialect: 'FEATURE:', re: /BAMBU\s*STUDIO|BAMBLAB|BAMBU/ },
+  { id: 'cura', name: 'Cura', dialect: 'TYPE:', re: /CURA|ULTIGCODE/ },
+  { id: 'simplify3d', name: 'Simplify3D', dialect: 'feature', re: /SIMPLIFY3D/ },
+  { id: 'kisslicer', name: 'KISSlicer', dialect: 'TYPE:', re: /KISSLICER/ },
+];
+
+/**
+ * Work out which slicer wrote this file, and therefore which comment vocabulary
+ * to expect. Header evidence wins; otherwise the comment vocabulary is sniffed.
+ */
+export function detectSlicer(text) {
+  const head = text.slice(0, 30000).toUpperCase();
+
+  for (const signature of SLICER_SIGNATURES) {
+    if (signature.re.test(head)) {
+      return { id: signature.id, name: signature.name, dialect: signature.dialect, source: 'header' };
+    }
+  }
+  if (/;\s*FEATURE\s*:/.test(head)) {
+    return { id: 'unknown', name: 'Unknown (FEATURE: comments)', dialect: 'FEATURE:', source: 'comments' };
+  }
+  if (/;TYPE:/.test(head)) {
+    return { id: 'unknown', name: 'Unknown (TYPE: comments)', dialect: 'TYPE:', source: 'comments' };
+  }
+  if (/\bFEATURE\s+(OUTER|INNER|SOLID|SPARSE|PERIMETER)/.test(head)) {
+    return { id: 'unknown', name: 'Unknown (feature comments)', dialect: 'feature', source: 'comments' };
+  }
+  return { id: 'unknown', name: 'No structure comments', dialect: 'none', source: 'none' };
+}
+
+/** Per-layer wall membership: comment-labelled walls plus loops inferred from geometry. */
+function wallMaskFor(layer) {
+  if (layer._wallMask !== undefined) return layer._wallMask;
+
+  const hints = layer.hints.a;
+  const count = layer.hints.n;
+  const loopOf = loopMapFor(layer);
+
+  let mask = null;
+  for (let k = 0; k < count; k++) {
+    const h = hints[k];
+    const isWall = h === HINT.OUTER || h === HINT.INNER ||
+      (h === HINT.AUTO && loopOf !== null && loopOf[k] !== 0xffff);
+    if (isWall) {
+      if (mask === null) mask = new Uint8Array(count);
+      mask[k] = 1;
+    }
+  }
+
+  layer._wallMask = mask;
+  return mask;
+}
+
+function loopMapFor(layer) {
+  if (layer._loopOf !== undefined) return layer._loopOf;
+
+  const count = layer.hints.n;
+  let map = null;
+  if (layer.loops.length > 0) {
+    map = new Uint16Array(count).fill(0xffff);
+    for (let i = 0; i < layer.loops.length; i++) {
+      const loop = layer.loops[i];
+      for (let s = loop.start; s < loop.end && s < count; s++) map[s] = i;
+    }
+  }
+
+  layer._loopOf = map;
+  return map;
+}
+
+const CATEGORY_INDEX = { outer: 0, inner: 1, top: 2, bottom: 3, infill: 4 };
+
+/* ------------------------------------------------------------------ *
  * Main entry point
  * ------------------------------------------------------------------ */
 
@@ -451,11 +616,17 @@ function readMeta(c, meta) {
  * @returns {Promise<{segments: Record<string, Float32Array>, stats: object}>}
  */
 export async function parseGCode(text, options = {}) {
-  const { onProgress = null, yieldEvery = 25000, debug = false } = options;
+  const { onProgress = null, yieldEvery = 25000, debug = false, collect = false } = options;
   const started = Date.now();
 
   const lines = text.split('\n');
   const total = lines.length;
+
+  const slicer = detectSlicer(text);
+  const resolution = { comment: 0, geometry: 0, topology: 0, loop: 0 };
+  const source = { firstLayerLine: -1, lastExtrusionLine: -1, headExtras: [] };
+  let pendingLayerMark = -1;
+  let lastZMove = null;
 
   /** @type {Array<{z:number, coords:NumBuf, hints:NumBuf, ambiguous:boolean}>} */
   const layers = [];
@@ -512,6 +683,7 @@ export async function parseGCode(text, options = {}) {
           const ctext = raw.substring(1).trim().toUpperCase();
           const h = classifyComment(ctext);
           if (h !== null && h !== hint) { closePath(); hint = h; }
+          if (ctext.startsWith('LAYER:')) pendingLayerMark = i;
           readMeta(ctext, meta);
         }
         continue;
@@ -523,6 +695,16 @@ export async function parseGCode(text, options = {}) {
       }
     }
     const end = semi === -1 ? raw.length : semi;
+
+    // Non-motion commands (fan, temperature, ...) are kept per layer so a
+    // reordered export can put them back.
+    if (collect) {
+      const trimmed = raw.trim();
+      if (trimmed.length > 0 && !/^(G[0-3]|G9[01]|M8[23])\b/i.test(trimmed)) {
+        if (layer === null) source.headExtras.push(trimmed);
+        else layer.extras.push(trimmed);
+      }
+    }
 
     let p = 0;
     while (p < end && raw.charCodeAt(p) <= 32) p++;
@@ -584,11 +766,12 @@ export async function parseGCode(text, options = {}) {
     const nz = Number.isNaN(az) ? cz : (absPos ? az : cz + az);
 
     let extruding = false;
+    let deltaE = 0;
     if (!Number.isNaN(ae)) {
       const target = absExt ? ae : ce + ae;
       const dE = target - ce;
       ce = target;
-      if (dE > 0.0001) { extruding = true; totalE += dE; }
+      if (dE > 0.0001) { extruding = true; deltaE = dE; totalE += dE; }
     }
 
     if (extruding) {
@@ -601,12 +784,19 @@ export async function parseGCode(text, options = {}) {
           z: nz,
           coords: new NumBuf(Float32Array, 2048),
           hints: new NumBuf(Uint8Array, 512),
+          e: new NumBuf(Float32Array, 512),
           ambiguous: false,
           loops: [],
+          extras: [],
+          zMove: lastZMove,
         };
         layers.push(layer);
+        if (source.firstLayerLine < 0) {
+          source.firstLayerLine = pendingLayerMark >= 0 ? pendingLayerMark : i;
+        }
       }
       if (hint === HINT.AUTO || hint === HINT.SOLID) layer.ambiguous = true;
+      source.lastExtrusionLine = i;
 
       const segStart = layer.coords.n / 6;
 
@@ -617,14 +807,17 @@ export async function parseGCode(text, options = {}) {
           for (let k = 0; k < pts.length - 1; k++) {
             layer.coords.push6(pts[k].x, pts[k].y, pts[k].z, pts[k + 1].x, pts[k + 1].y, pts[k + 1].z);
             layer.hints.push(hint);
+            layer.e.push(k === 0 ? deltaE : 0);
           }
         } else {
           layer.coords.push6(cx, cy, cz, nx, ny, nz);
           layer.hints.push(hint);
+          layer.e.push(deltaE);
         }
       } else {
         layer.coords.push6(cx, cy, cz, nx, ny, nz);
         layer.hints.push(hint);
+        layer.e.push(deltaE);
       }
 
       if (hint === HINT.AUTO) {
@@ -650,6 +843,7 @@ export async function parseGCode(text, options = {}) {
       }
     } else {
       if (path !== null) closePath();
+      if (!Number.isNaN(az) && nz !== cz) lastZMove = raw.trim();
       if (cx !== nx || cy !== ny || cz !== nz) {
         travel.push6(cx, cz, -cy, nx, nz, -ny);
       }
@@ -678,18 +872,20 @@ export async function parseGCode(text, options = {}) {
   const grids = new Map();
   const getGrid = (index) => {
     if (index < 0 || index >= layers.length) return null;
-    let g = grids.get(index);
-    if (g === undefined) {
-      g = buildGrid(layers[index]);
-      grids.set(index, g);
+    let grid = grids.get(index);
+    if (grid === undefined) {
+      const layer = layers[index];
+      grid = buildGrid(layer, wallMaskFor(layer));
+      grids.set(index, grid);
     }
-    return g;
+    return grid;
   };
 
   const counts = { outer: 0, inner: 0, top: 0, bottom: 0, infill: 0, travel: travel.n / 6 };
   const perLayer = debug ? layers.map(() => ({ outer: 0, inner: 0, top: 0, bottom: 0, infill: 0 })) : null;
   const STRUCTURE_KEYS = ['outer', 'inner', 'top', 'bottom', 'infill'];
   const layerInfo = [];
+  const collected = collect ? [] : null;
 
   for (let li = 0; li < layers.length; li++) {
     const L = layers[li];
@@ -697,56 +893,62 @@ export async function parseGCode(text, options = {}) {
     const hints = L.hints.a;
     const n = L.coords.n;
 
+    const walls = wallMaskFor(L);
+    const loopOf = loopMapFor(L);
+    const hasWalls = walls !== null;
+    const grid = hasWalls || L.ambiguous ? getGrid(li) : null;
+
+    // Topology is only needed when a wall could plausibly be enclosed: the slicer
+    // labelled some wall "inner", or the walls were inferred from loops.
+    let needsTopology = false;
+    if (hasWalls) {
+      for (let k = 0; k < n / 6; k++) {
+        if (hints[k] === HINT.INNER || (loopOf !== null && loopOf[k] !== 0xffff)) { needsTopology = true; break; }
+      }
+    }
+    const outerCells = needsTopology && grid ? outerWallCells(grid) : null;
+
     let above = null, below = null;
     if (L.ambiguous) {
       above = getGrid(li + 1);
       below = getGrid(li - 1);
     }
 
-    // Map segment index -> closed loop, and how deeply each loop is nested.
-    // Depth 0 is an outer boundary; anything nested inside is an inner wall.
-    let loopOf = null;
-    let loopDepth = null;
-    if (L.ambiguous && L.loops.length > 0) {
-      const count = n / 6;
-      loopOf = new Uint16Array(count).fill(0xffff);
-      loopDepth = new Uint8Array(L.loops.length);
-      for (let i = 0; i < L.loops.length; i++) {
-        const lp = L.loops[i];
-        for (let s = lp.start; s < lp.end && s < count; s++) loopOf[s] = i;
-      }
-      for (let i = 0; i < L.loops.length; i++) {
-        const a = L.loops[i];
-        let depth = 0;
-        for (let j = 0; j < L.loops.length; j++) {
-          if (i === j) continue;
-          const b = L.loops[j];
-          if (b.area > a.area * 1.02 &&
-              b.minX <= a.minX && b.maxX >= a.maxX &&
-              b.minY <= a.minY && b.maxY >= a.maxY) depth++;
-        }
-        loopDepth[i] = depth;
-      }
-    }
-
     const layerStart = {};
     for (const key of STRUCTURE_KEYS) layerStart[key] = out[key].n / 6;
+
+    const collectCoords = collect ? new Float32Array(n) : null;
+    const collectCats = collect ? new Uint8Array(n / 6).fill(255) : null; // 255 = skipped
+    const collectE = collect ? new Float32Array(n / 6) : null;
 
     for (let s = 0, k = 0; s < n; s += 6, k++) {
       const h = hints[k];
       if (h === HINT.SKIP) continue;
 
       let category;
-      if (h === HINT.AUTO && loopOf !== null && loopOf[k] !== 0xffff) {
-        category = loopDepth[loopOf[k]] === 0 ? 'outer' : 'inner';
+      if (hasWalls && walls[k] === 1) {
+        // Outer vs inner is topological, never the comment label.
+        let outer = true;
+        if (outerCells) {
+          const mx = (coords[s] + coords[s + 3]) * 0.5;
+          const my = (coords[s + 1] + coords[s + 4]) * 0.5;
+          const gx = ((mx - grid.x0) / grid.cell) | 0;
+          const gy = ((my - grid.y0) / grid.cell) | 0;
+          outer = gx >= 0 && gx < grid.w && gy >= 0 && gy < grid.h && outerCells[gy * grid.w + gx] === 1;
+        }
+        category = outer ? 'outer' : 'inner';
+        resolution.topology++;
+        if (loopOf !== null && loopOf[k] !== 0xffff) resolution.loop++;
       } else if (h === HINT.SOLID || h === HINT.AUTO) {
         const coverAbove = neighbourCoverage(above, coords[s], coords[s + 1], coords[s + 3], coords[s + 4]);
         const coverBelow = neighbourCoverage(below, coords[s], coords[s + 1], coords[s + 3], coords[s + 4]);
         if (coverBelow < COVERAGE_THRESHOLD) category = 'bottom';
         else if (coverAbove < COVERAGE_THRESHOLD) category = 'top';
         else category = 'infill';
+        resolution.geometry++;
       } else {
         category = HINT_TO_CATEGORY[h];
+        resolution.comment++;
       }
 
       out[category].push6(
@@ -755,11 +957,33 @@ export async function parseGCode(text, options = {}) {
       );
       counts[category]++;
       if (perLayer) perLayer[li][category]++;
+
+      if (collect) {
+        collectCoords[s] = coords[s];
+        collectCoords[s + 1] = coords[s + 1];
+        collectCoords[s + 2] = coords[s + 2];
+        collectCoords[s + 3] = coords[s + 3];
+        collectCoords[s + 4] = coords[s + 4];
+        collectCoords[s + 5] = coords[s + 5];
+        collectCats[k] = CATEGORY_INDEX[category];
+        collectE[k] = L.e.a[k] || 0;
+      }
     }
 
     const ranges = {};
     for (const key of STRUCTURE_KEYS) ranges[key] = [layerStart[key], out[key].n / 6];
     layerInfo.push({ z: L.z, ranges });
+
+    if (collect) {
+      collected.push({
+        z: L.z,
+        coords: collectCoords,
+        cats: collectCats,
+        e: collectE,
+        extras: L.extras || [],
+        zMove: L.zMove || null,
+      });
+    }
 
     if (li > 1) grids.delete(li - 2);
   }
@@ -779,6 +1003,8 @@ export async function parseGCode(text, options = {}) {
   return {
     segments,
     layerInfo,
+    layers: collected,
+    source,
     stats: {
       layers: meta.hasLayers ? meta.layers : layers.length,
       layerHeight: Math.round(layerHeight * 1000) / 1000,
@@ -789,6 +1015,16 @@ export async function parseGCode(text, options = {}) {
       counts,
       durationMs: Date.now() - started,
       perLayer,
+      resolution: {
+        slicer: slicer.name,
+        slicerId: slicer.id,
+        dialect: slicer.dialect,
+        detectedFrom: slicer.source,
+        byComment: resolution.comment,
+        byGeometry: resolution.geometry,
+        byTopology: resolution.topology,
+        byLoop: resolution.loop,
+      },
       fromFile: {
         time: meta.hasTime,
         filament: meta.hasFilament,
