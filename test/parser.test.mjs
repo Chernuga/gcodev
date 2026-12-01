@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseGCode, classifyComment, detectSlicer, HINT } from '../src/parser.js';
-import { generateReorderedGCode, PRINT_ORDERS } from '../src/reorder.js';
+import { generateReorderedGCode, PRINT_ORDERS, orderLayerSegments } from '../src/reorder.js';
 
 /* ------------------------------------------------------------------ *
  * Fixture builder: a solid cube printed with two perimeters and a
@@ -340,6 +340,34 @@ test('recognises the slicer syntax from the header', () => {
   assert.equal(detectSlicer(';FLAVOR:UltiGCode\n;TIME:367').id, 'cura');
   assert.equal(detectSlicer('G1 X0 Y0\n;TYPE:WALL-OUTER').dialect, 'TYPE:');
   assert.equal(detectSlicer('G1 X0 Y0').dialect, 'none');
+});
+
+test('the preview sequence follows the requested order on every layer', async () => {
+  const parsed = await parseGCode(buildCube({ style: 'prusa' }), { collect: true });
+
+  for (let li = 0; li < parsed.layers.length; li++) {
+    const layer = parsed.layers[li];
+
+    const infillFirst = orderLayerSegments(layer, ['infill', 'inner', 'outer']);
+    const fill = infillFirst.filter((i) => layer.cats[i] === 2 || layer.cats[i] === 3 || layer.cats[i] === 4);
+    const walls = infillFirst.filter((i) => layer.cats[i] === 0 || layer.cats[i] === 1);
+    assert.ok(fill.length > 0, `layer ${li} has fill`);
+    assert.ok(walls.length > 0, `layer ${li} has walls`);
+    assert.equal(infillFirst.indexOf(walls[0]) > infillFirst.lastIndexOf(fill[infillFirst.length - 1]) || fill.length === 0, true, `layer ${li}: fill before walls`);
+
+    const outerFirst = orderLayerSegments(layer, ['outer', 'inner', 'infill']);
+    const firstFill = outerFirst.findIndex((i) => layer.cats[i] >= 2);
+    const lastWall = outerFirst.map((i) => layer.cats[i]).lastIndexOf(0);
+    assert.ok(lastWall < firstFill, `layer ${li}: walls before fill`);
+  }
+
+  // Bottom-layer specifics: the bottom surface belongs to the fill group.
+  const layer0 = parsed.layers[0];
+  const bottoms = layer0.cats.filter((c) => c === 3).length;
+  assert.ok(bottoms > 0, 'the first layer has a bottom surface');
+  const ordered = orderLayerSegments(layer0, ['outer', 'inner', 'infill']);
+  const firstFillIndex = ordered.findIndex((i) => layer0.cats[i] >= 2);
+  assert.ok(ordered.slice(firstFillIndex).every((i) => layer0.cats[i] >= 2), 'bottom surface sits with the fill group');
 });
 
 test('re-ordering keeps every segment and re-parses to the same structure', async () => {

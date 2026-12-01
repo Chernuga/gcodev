@@ -11,6 +11,8 @@
 
 const CATEGORY_BY_INDEX = ['outer', 'inner', 'top', 'bottom', 'infill'];
 
+export { CATEGORY_BY_INDEX };
+
 // The three printable groups. Top and bottom are solid *fill*, so they travel
 // with infill and keep their relative order inside it.
 export const GROUP_MEMBERS = {
@@ -18,6 +20,28 @@ export const GROUP_MEMBERS = {
   inner: [1],
   infill: [2, 3, 4],
 };
+
+/**
+ * Segment indices of one layer in the requested print order.
+ * Shared by the preview timeline and the G-code writer so both agree.
+ */
+export function orderLayerSegments(layer, order, isVisible = () => true) {
+  const indices = [];
+
+  for (const group of order) {
+    const members = GROUP_MEMBERS[group];
+    if (!members) continue;
+    for (let i = 0; i < layer.cats.length; i++) {
+      const catIndex = layer.cats[i];
+      if (catIndex === 255) continue;
+      if (members.indexOf(catIndex) === -1) continue;
+      if (!isVisible(CATEGORY_BY_INDEX[catIndex])) continue;
+      indices.push(i);
+    }
+  }
+
+  return indices;
+}
 
 const TYPE_COMMENT = {
   outer: ';TYPE:WALL-OUTER',

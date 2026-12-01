@@ -3,8 +3,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CATEGORIES, parseGCode } from './parser.js';
-import { PRINT_ORDERS, GROUP_MEMBERS, generateReorderedGCode } from './reorder.js';
+import { CATEGORIES, parseGCode } from './parser.js?v=20261201c';
+import { PRINT_ORDERS, orderLayerSegments, generateReorderedGCode } from './reorder.js?v=20261201c';
+
+const BUILD = '2026-12-01c';
 
 /**
  * Visual style per structure. Widths are in millimetres (worldUnits), so a wall
@@ -113,6 +115,8 @@ function init() {
   resize();
   buildSettings();
   bindUI();
+  const buildLabel = document.getElementById('buildId');
+  if (buildLabel) buildLabel.textContent = 'BUILD ' + BUILD;
   animate();
 
   const params = new URLSearchParams(window.location.search);
@@ -284,17 +288,11 @@ function buildTimeline() {
     layerEStart[li] = eTotal;
 
     // Segment indices for this layer, grouped in the requested print order.
-    const indices = [];
-    for (const group of state.order) {
-      const members = GROUP_MEMBERS[group] || [];
-      for (let i = 0; i < layer.cats.length; i++) {
-        const catIndex = layer.cats[i];
-        if (catIndex === 255) continue;
-        if (members.indexOf(catIndex) === -1) continue;
-        if (!state.visible[INDEX_TO_CATEGORY[catIndex]]) continue;
-        indices.push(i);
-      }
-    }
+    const indices = orderLayerSegments(
+      layer,
+      state.order,
+      (name) => state.visible[name],
+    );
 
     let layerE = 0;
     const inLayer = indices.length;
@@ -626,9 +624,17 @@ function bindUI() {
   document.getElementById('orderSelect').addEventListener('change', () => {
     const option = selectedOrder();
     state.order = option.order;
+
+    // Structure colours look identical whatever the order, so switch to the
+    // sequence ramp — otherwise the change is invisible on a complete model.
+    if (state.colorMode !== 'sequence') {
+      state.colorMode = 'sequence';
+      document.getElementById('colorSelect').value = 'sequence';
+    }
+
     rebuildTimeline();
     updateOrderLabel();
-    showToast('ORDER · ' + option.label.toUpperCase());
+    showToast('ORDER · ' + option.label.toUpperCase() + ' · COLOUR: PRINT ORDER');
   });
 
   document.getElementById('legendList').addEventListener('change', (event) => {
@@ -699,8 +705,11 @@ function selectedOrder() {
 }
 
 function updateOrderLabel() {
+  const option = selectedOrder();
   const element = document.getElementById('statOrder');
-  if (element) element.textContent = `PRINT ORDER: ${selectedOrder().label}`;
+  if (element) element.textContent = `PRINT ORDER: ${option.label}`;
+  const chip = document.getElementById('orderChip');
+  if (chip) chip.textContent = option.order.map((group) => group.toUpperCase()).join(' → ');
 }
 
 /* ------------------------------------------------------------------ *
