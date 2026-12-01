@@ -1,12 +1,12 @@
-﻿import * as THREE from 'three';
+import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CATEGORIES, parseGCode } from './parser.js?v=20261201d';
-import { PRINT_ORDERS, orderLayerSegments, generateReorderedGCode } from './reorder.js?v=20261201d';
+import { CATEGORIES, parseGCode } from './parser.js?v=20261201e';
+import { PRINT_ORDERS, orderLayerSegments, generateReorderedGCode } from './reorder.js?v=20261201e';
 
-const BUILD = '2026-12-01d';
+const BUILD = '2026-12-01e';
 
 /**
  * Visual style per structure. Widths are in millimetres (worldUnits), so a wall
@@ -540,7 +540,7 @@ function setFraction(value) {
 
 function stopPlay() {
   state.playing = false;
-  document.getElementById('playBtn').textContent = 'â–¶';
+  document.getElementById('playBtn').textContent = '▶';
 }
 
 function togglePlay() {
@@ -553,7 +553,7 @@ function togglePlay() {
     syncSliders();
   }
   state.playing = true;
-  document.getElementById('playBtn').textContent = 'âšâš';
+  document.getElementById('playBtn').textContent = '❚❚';
 }
 
 /* ------------------------------------------------------------------ *
@@ -625,7 +625,7 @@ function bindUI() {
     state.order = option.order;
 
     // Structure colours look identical whatever the order, so switch to the
-    // sequence ramp â€” otherwise the change is invisible on a complete model.
+    // sequence ramp — otherwise the change is invisible on a complete model.
     if (state.colorMode !== 'sequence') {
       state.colorMode = 'sequence';
       document.getElementById('colorSelect').value = 'sequence';
@@ -636,8 +636,8 @@ function bindUI() {
 
     const counts = groupCounts();
     const missing = option.order.filter((group) => counts[group] === 0);
-    const printed = effectiveOrder(option.order).map((g) => g.toUpperCase()).join(' â†’ ');
-    showToast('ORDER Â· ' + printed + (missing.length ? ' Â· ' + missing.map((m) => m.toUpperCase()).join('/') + ' EMPTY' : ''));
+    const printed = effectiveOrder(option.order).map((g) => g.toUpperCase()).join(' → ');
+    showToast('ORDER · ' + printed + (missing.length ? ' · ' + missing.map((m) => m.toUpperCase()).join('/') + ' EMPTY' : ''));
   });
 
   document.getElementById('legendList').addEventListener('change', (event) => {
@@ -736,19 +736,19 @@ function updateOrderLabel() {
   const element = document.getElementById('statOrder');
   if (element) {
     element.textContent = `PRINT ORDER: ${option.label}` +
-      (missing.length ? `  Â·  no ${missing.join(', ')} in this model` : '');
+      (missing.length ? `  ·  no ${missing.join(', ')} in this model` : '');
   }
 
   const chip = document.getElementById('orderChip');
   if (chip) {
-    chip.textContent = effective.map((group) => group.toUpperCase()).join(' â†’ ') +
-      (missing.length ? ` Â· ${missing.map((m) => m.toUpperCase()).join('/')} EMPTY` : '');
+    chip.textContent = effective.map((group) => group.toUpperCase()).join(' → ') +
+      (missing.length ? ` · ${missing.map((m) => m.toUpperCase()).join('/')} EMPTY` : '');
   }
 
   const hint = document.getElementById('orderHint');
   if (hint) {
     hint.textContent =
-      `THIS MODEL: OUTER ${counts.outer} Â· INNER ${counts.inner} Â· INFILL ${counts.infill} SEGMENTS`;
+      `THIS MODEL: OUTER ${counts.outer} · INNER ${counts.inner} · INFILL ${counts.infill} SEGMENTS`;
   }
 }
 
@@ -797,7 +797,7 @@ function updateStats(result) {
     return `<div class="struct-row">
       <span class="cat-swatch" style="background:#${STYLE[cat].color.toString(16).padStart(6, '0')}"></span>
       <span class="cat-name">${STYLE[cat].label}</span>
-      <span class="cat-size">${metres.toFixed(2)} m Â· ${pct}%</span>
+      <span class="cat-size">${metres.toFixed(2)} m · ${pct}%</span>
     </div>`;
   }).join('');
   document.getElementById('statStruct').innerHTML = rows;
@@ -813,7 +813,7 @@ function updateStats(result) {
     const pct = (n) => Math.round((n / total) * 100);
     set('statResolution',
       `SYNTAX: ${resolution.slicer.toUpperCase()} (${resolution.dialect})\n` +
-      `comment ${pct(resolution.byComment)}% Â· geometry ${pct(resolution.byGeometry)}% Â· walls ${pct(resolution.byTopology)}%`);
+      `comment ${pct(resolution.byComment)}% · geometry ${pct(resolution.byGeometry)}% · walls ${pct(resolution.byTopology)}%`);
   }
 
   set('perfDisplay', `PARSED IN ${s.durationMs}ms`);
@@ -895,7 +895,7 @@ async function loadText(text, name) {
     applyScrub();
     hideLoader();
 
-    document.title = name ? `${name} â€” G-code Visualiser` : 'G-code Visualiser';
+    document.title = name ? `${name} — G-code Visualiser` : 'G-code Visualiser';
   } catch (err) {
     console.error(err);
     showError('PARSE FAILED: ' + (err && err.message ? err.message : String(err)));
@@ -948,7 +948,7 @@ function exportReordered() {
     });
     const base = (state.fileName || 'print').replace(/\.(gcode|gco|nc|txt)$/i, '');
     downloadText(`${base}-${option.id}.gcode`, gcode);
-    showToast('EXPORTED Â· ' + option.label.toUpperCase());
+    showToast('EXPORTED · ' + option.label.toUpperCase());
   } catch (err) {
     console.error(err);
     showError('EXPORT FAILED: ' + (err && err.message ? err.message : String(err)));

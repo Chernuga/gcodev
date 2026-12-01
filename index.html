@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
@@ -271,7 +271,7 @@
     <div class="order-chip" id="orderChip">--</div>
     <div class="spacer"></div>
     <button class="icon-btn" id="infoBtn" title="Info" aria-label="Info">i</button>
-    <button class="icon-btn" id="settingsBtn" title="Settings" aria-label="Settings">âš™</button>
+    <button class="icon-btn" id="settingsBtn" title="Settings" aria-label="Settings">⚙</button>
   </div>
 
   <div class="rail">
@@ -282,7 +282,7 @@
   </div>
 
   <div class="timebar">
-    <button class="play-btn" id="playBtn" aria-label="Play">â–¶</button>
+    <button class="play-btn" id="playBtn" aria-label="Play">▶</button>
     <div class="timebar-main">
       <input type="range" id="timeSlider" min="0" max="1000" value="1000" aria-label="Time within layer"/>
       <div class="time-labels">
@@ -297,7 +297,7 @@
   <!-- INFO -->
   <section class="sheet" id="infoSheet" aria-hidden="true">
     <div class="grabber"></div>
-    <div class="sheet-head">INFO <button class="icon-btn" data-close aria-label="Close">âœ•</button></div>
+    <div class="sheet-head">INFO <button class="icon-btn" data-close aria-label="Close">✕</button></div>
 
     <div class="info-grid">
       <div>LAYERS<b id="statLayers">--</b></div>
@@ -315,22 +315,22 @@
 
     <div class="note" id="statResolution">SYNTAX: --</div>
     <div class="note" id="statOrder">PRINT ORDER: --</div>
-    <div class="note"><span id="perfDisplay">--</span> Â· <span id="fpsDisplay">--</span> Â· <span id="buildId">--</span></div>
+    <div class="note"><span id="perfDisplay">--</span> · <span id="fpsDisplay">--</span> · <span id="buildId">--</span></div>
   </section>
 
   <!-- SETTINGS -->
   <section class="sheet" id="settingsSheet" aria-hidden="true">
     <div class="grabber"></div>
-    <div class="sheet-head">SETTINGS <button class="icon-btn" data-close aria-label="Close">âœ•</button></div>
+    <div class="sheet-head">SETTINGS <button class="icon-btn" data-close aria-label="Close">✕</button></div>
 
     <div class="group">
       <div class="group-title">VIEW</div>
       <label class="row"><span>MODE</span>
         <select id="modeSelect">
-          <option value="0">Fixed Â· opaque</option>
-          <option value="1">Fixed Â· transparent</option>
-          <option value="2">Variable Â· transparent</option>
-          <option value="3">Variable Â· opaque</option>
+          <option value="0">Fixed · opaque</option>
+          <option value="1">Fixed · transparent</option>
+          <option value="2">Variable · transparent</option>
+          <option value="3">Variable · opaque</option>
         </select>
       </label>
       <label class="row"><span>COLOUR</span>
@@ -376,7 +376,7 @@
   }
 }
 </script>
-<script type="module" src="./src/app.js?v=20261201d"></script>
+<script type="module" src="./src/app.js?v=20261201e"></script>
 </body>
 </html>
 
