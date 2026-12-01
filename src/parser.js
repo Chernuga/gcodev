@@ -413,6 +413,8 @@ function outerWallCells(grid) {
     }
   }
 
+  // The flood fill walks through the whole wall band, so every perimeter of a
+  // thick wall counts as outer. This is the default "merged" rule.
   while (stack.length > 0) {
     const index = stack.pop();
     const x = index % w;
@@ -625,7 +627,7 @@ const CATEGORY_INDEX = { outer: 0, inner: 1, top: 2, bottom: 3, infill: 4 };
  * @returns {Promise<{segments: Record<string, Float32Array>, stats: object}>}
  */
 export async function parseGCode(text, options = {}) {
-  const { onProgress = null, yieldEvery = 25000, debug = false, collect = false } = options;
+  const { onProgress = null, yieldEvery = 25000, debug = false, collect = false, wallMode = 'merged' } = options;
   const started = Date.now();
 
   const lines = text.split('\n');
@@ -908,9 +910,11 @@ export async function parseGCode(text, options = {}) {
     const grid = hasWalls || L.ambiguous ? getGrid(li) : null;
 
     // Topology is only needed when a wall could plausibly be enclosed: the slicer
-    // labelled some wall "inner", or the walls were inferred from loops.
+    // labelled some wall "inner", or the walls were inferred from loops. In
+    // "perimeters" wall mode the slicer's own outer/inner split is used instead.
+    const useTopology = wallMode === 'merged';
     let needsTopology = false;
-    if (hasWalls) {
+    if (hasWalls && useTopology) {
       for (let k = 0; k < n / 6; k++) {
         if (hints[k] === HINT.INNER || (loopOf !== null && loopOf[k] !== 0xffff)) { needsTopology = true; break; }
       }
@@ -936,16 +940,22 @@ export async function parseGCode(text, options = {}) {
 
       let category;
       if (hasWalls && walls[k] === 1) {
-        // Outer vs inner is topological, never the comment label.
-        let outer = true;
-        if (outerCells) {
-          const mx = (coords[s] + coords[s + 3]) * 0.5;
-          const my = (coords[s + 1] + coords[s + 4]) * 0.5;
-          const gx = ((mx - grid.x0) / grid.cell) | 0;
-          const gy = ((my - grid.y0) / grid.cell) | 0;
-          outer = gx >= 0 && gx < grid.w && gy >= 0 && gy < grid.h && outerCells[gy * grid.w + gx] === 1;
+        // Outer vs inner. Default rule is topological (a thick wall is one outer
+        // wall); "perimeters" mode trusts the slicer's own outer/inner labels so
+        // that the 2nd+ perimeters really are inner.
+        if (!useTopology) {
+          category = h === HINT.INNER ? 'inner' : 'outer';
+        } else {
+          let outer = true;
+          if (outerCells) {
+            const mx = (coords[s] + coords[s + 3]) * 0.5;
+            const my = (coords[s + 1] + coords[s + 4]) * 0.5;
+            const gx = ((mx - grid.x0) / grid.cell) | 0;
+            const gy = ((my - grid.y0) / grid.cell) | 0;
+            outer = gx >= 0 && gx < grid.w && gy >= 0 && gy < grid.h && outerCells[gy * grid.w + gx] === 1;
+          }
+          category = outer ? 'outer' : 'inner';
         }
-        category = outer ? 'outer' : 'inner';
         resolution.topology++;
         if (loopOf !== null && loopOf[k] !== 0xffff) resolution.loop++;
       } else if (h === HINT.SOLID || h === HINT.AUTO) {
@@ -1029,6 +1039,7 @@ export async function parseGCode(text, options = {}) {
         slicerId: slicer.id,
         dialect: slicer.dialect,
         detectedFrom: slicer.source,
+        wallMode,
         byComment: resolution.comment,
         byGeometry: resolution.geometry,
         byTopology: resolution.topology,

@@ -342,6 +342,22 @@ test('recognises the slicer syntax from the header', () => {
   assert.equal(detectSlicer('G1 X0 Y0').dialect, 'none');
 });
 
+test('the "perimeters" wall mode produces real inner walls', async () => {
+  const text = buildCube({ style: 'prusa' });
+
+  const merged = await parseGCode(text);
+  assert.equal(count(merged.segments, 'inner'), 0, 'merged mode has no inner walls');
+
+  const perimeters = await parseGCode(text, { wallMode: 'perimeters' });
+  assert.ok(count(perimeters.segments, 'inner') > 0, 'the second perimeter is an inner wall');
+  assert.equal(
+    count(perimeters.segments, 'outer') + count(perimeters.segments, 'inner'),
+    count(merged.segments, 'outer'),
+    'no wall segments are lost or duplicated',
+  );
+  assert.equal(perimeters.stats.resolution.wallMode, 'perimeters');
+});
+
 test('the preview sequence follows the requested order on every layer', async () => {
   const parsed = await parseGCode(buildCube({ style: 'prusa' }), { collect: true });
 

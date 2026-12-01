@@ -3,10 +3,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CATEGORIES, parseGCode } from './parser.js?v=20261201e';
-import { PRINT_ORDERS, orderLayerSegments, generateReorderedGCode } from './reorder.js?v=20261201e';
+import { CATEGORIES, parseGCode } from './parser.js?v=20261201g';
+import { PRINT_ORDERS, orderLayerSegments, generateReorderedGCode } from './reorder.js?v=20261201g';
 
-const BUILD = '2026-12-01e';
+const BUILD = '2026-12-01g';
 
 /**
  * Visual style per structure. Widths are in millimetres (worldUnits), so a wall
@@ -64,6 +64,7 @@ const state = {
 
   order: PRINT_ORDERS[0].order,
   colorMode: 'structure',
+  wallMode: 'merged',
 
   layers: 0,
   layer: 0,
@@ -620,6 +621,11 @@ function bindUI() {
     rebuildTimeline(); // colours are baked into the timeline geometry
   });
 
+  document.getElementById('wallSelect').addEventListener('change', (event) => {
+    state.wallMode = event.target.value;
+    if (state.parsedText) loadText(state.parsedText, state.fileName);
+  });
+
   document.getElementById('orderSelect').addEventListener('change', () => {
     const option = selectedOrder();
     state.order = option.order;
@@ -636,8 +642,8 @@ function bindUI() {
 
     const counts = groupCounts();
     const missing = option.order.filter((group) => counts[group] === 0);
-    const printed = effectiveOrder(option.order).map((g) => g.toUpperCase()).join(' → ');
-    showToast('ORDER · ' + printed + (missing.length ? ' · ' + missing.map((m) => m.toUpperCase()).join('/') + ' EMPTY' : ''));
+    const requested = option.order.map((g) => g.toUpperCase()).join(' → ');
+    showToast('ORDER · ' + requested + (missing.length ? ' · NO ' + missing.map((m) => m.toUpperCase()).join('/') : ''));
   });
 
   document.getElementById('legendList').addEventListener('change', (event) => {
@@ -718,37 +724,31 @@ function groupCounts() {
   };
 }
 
-/**
- * The order that can actually be printed: empty groups are dropped, because a
- * model with no inner walls cannot put "inner" anywhere.
- */
-function effectiveOrder(order = state.order) {
-  const counts = groupCounts();
-  return order.filter((group) => counts[group] > 0);
-}
-
 function updateOrderLabel() {
   const option = selectedOrder();
   const counts = groupCounts();
-  const effective = effectiveOrder(option.order);
   const missing = option.order.filter((group) => counts[group] === 0);
+
+  // The chip echoes the chosen order verbatim (so it always matches the select)
+  // and appends which of its groups this model cannot print.
+  const requested = option.order.map((group) => group.toUpperCase()).join(' → ');
+  const suffix = missing.length
+    ? ` · NO ${missing.map((m) => m.toUpperCase()).join('/')} IN THIS MODEL`
+    : '';
 
   const element = document.getElementById('statOrder');
   if (element) {
     element.textContent = `PRINT ORDER: ${option.label}` +
-      (missing.length ? `  ·  no ${missing.join(', ')} in this model` : '');
+      (missing.length ? `  ·  no ${missing.join(', ')} segments, those steps are skipped` : '');
   }
 
   const chip = document.getElementById('orderChip');
-  if (chip) {
-    chip.textContent = effective.map((group) => group.toUpperCase()).join(' → ') +
-      (missing.length ? ` · ${missing.map((m) => m.toUpperCase()).join('/')} EMPTY` : '');
-  }
+  if (chip) chip.textContent = requested + suffix;
 
   const hint = document.getElementById('orderHint');
   if (hint) {
-    hint.textContent =
-      `THIS MODEL: OUTER ${counts.outer} · INNER ${counts.inner} · INFILL ${counts.infill} SEGMENTS`;
+    const describe = (name) => (counts[name] === 0 ? `${name.toUpperCase()} 0 (SKIPPED)` : `${name.toUpperCase()} ${counts[name]}`);
+    hint.textContent = `THIS MODEL: ${describe('outer')} · ${describe('inner')} · ${describe('infill')} SEGMENTS`;
   }
 }
 
@@ -864,6 +864,7 @@ async function loadText(text, name) {
   try {
     const result = await parseGCode(text, {
       collect: true,
+      wallMode: state.wallMode,
       onProgress: (f) => {
         document.getElementById('progress').textContent = String(Math.floor(f * 100));
       },
