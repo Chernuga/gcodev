@@ -3,10 +3,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CATEGORIES, parseGCode } from './parser.js?v=20261201h';
-import { PRINT_ORDERS, orderLayerSegments, generateReorderedGCode } from './reorder.js?v=20261201h';
+import { CATEGORIES, parseGCode } from './parser.js?v=20261201i';
+import { PRINT_ORDERS, orderLayerSegments, generateReorderedGCode } from './reorder.js?v=20261201i';
 
-const BUILD = '2026-12-01h';
+const BUILD = '2026-12-01i';
 
 /**
  * Visual style per structure. Widths are in millimetres (worldUnits), so a wall
@@ -739,13 +739,13 @@ function updateOrderLabel() {
   // and appends which of its groups this model cannot print.
   const requested = option.order.map((group) => group.toUpperCase()).join(' → ');
   const suffix = missing.length
-    ? ` · NO ${missing.map((m) => m.toUpperCase()).join('/')} IN THIS MODEL`
+    ? ` · ${missing.map((m) => m.toUpperCase() + ' 0').join(' ')}`
     : '';
 
   const element = document.getElementById('statOrder');
   if (element) {
     element.textContent = `PRINT ORDER: ${option.label}` +
-      (missing.length ? `  ·  no ${missing.join(', ')} segments, those steps are skipped` : '');
+      (missing.length ? `  ·  ${missing.join(', ')} group is empty (0 segments)` : '');
   }
 
   const chip = document.getElementById('orderChip');
@@ -755,8 +755,9 @@ function updateOrderLabel() {
   if (hint) {
     const describe = (name) => (counts[name] === 0 ? `${name.toUpperCase()} 0 (SKIPPED)` : `${name.toUpperCase()} ${counts[name]}`);
     let text = `THIS MODEL: ${describe('outer')} · ${describe('inner')} · ${describe('infill')} SEGMENTS`;
-    if (missing.length && state.wallMode === 'merged') {
-      text += '  —  WALLS → Perimeters decide gives the inner perimeters a group';
+    if (counts.inner === 0 && state.wallMode === 'merged') {
+      text += '  —  every perimeter counts as one outer wall, so the inner group is empty. ' +
+        'Switch WALLS to "Perimeters decide" to split the 2nd+ perimeters into inner walls.';
     }
     hint.textContent = text;
   }
