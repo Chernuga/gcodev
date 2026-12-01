@@ -1,12 +1,12 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CATEGORIES, parseGCode } from './parser.js?v=20261201c';
-import { PRINT_ORDERS, orderLayerSegments, generateReorderedGCode } from './reorder.js?v=20261201c';
+import { CATEGORIES, parseGCode } from './parser.js?v=20261201d';
+import { PRINT_ORDERS, orderLayerSegments, generateReorderedGCode } from './reorder.js?v=20261201d';
 
-const BUILD = '2026-12-01c';
+const BUILD = '2026-12-01d';
 
 /**
  * Visual style per structure. Widths are in millimetres (worldUnits), so a wall
@@ -30,11 +30,10 @@ const TRANSPARENT_OPACITY = 0.45;
 
 const CATEGORY_RGB = {};
 for (const key of CATEGORIES) {
-  CATEGORY_RGB[key] = [
-    ((STYLE[key].color >> 16) & 255) / 255,
-    ((STYLE[key].color >> 8) & 255) / 255,
-    (STYLE[key].color & 255) / 255,
-  ];
+  // THREE.Color converts sRGB hex to the linear space the shader expects, so the
+  // vertex-coloured timeline matches the material-coloured structure view.
+  const colour = new THREE.Color(STYLE[key].color);
+  CATEGORY_RGB[key] = [colour.r, colour.g, colour.b];
 }
 const INDEX_TO_CATEGORY = ['outer', 'inner', 'top', 'bottom', 'infill'];
 
@@ -541,7 +540,7 @@ function setFraction(value) {
 
 function stopPlay() {
   state.playing = false;
-  document.getElementById('playBtn').textContent = '▶';
+  document.getElementById('playBtn').textContent = 'â–¶';
 }
 
 function togglePlay() {
@@ -554,7 +553,7 @@ function togglePlay() {
     syncSliders();
   }
   state.playing = true;
-  document.getElementById('playBtn').textContent = '❚❚';
+  document.getElementById('playBtn').textContent = 'âšâš';
 }
 
 /* ------------------------------------------------------------------ *
@@ -626,7 +625,7 @@ function bindUI() {
     state.order = option.order;
 
     // Structure colours look identical whatever the order, so switch to the
-    // sequence ramp — otherwise the change is invisible on a complete model.
+    // sequence ramp â€” otherwise the change is invisible on a complete model.
     if (state.colorMode !== 'sequence') {
       state.colorMode = 'sequence';
       document.getElementById('colorSelect').value = 'sequence';
@@ -634,7 +633,11 @@ function bindUI() {
 
     rebuildTimeline();
     updateOrderLabel();
-    showToast('ORDER · ' + option.label.toUpperCase() + ' · COLOUR: PRINT ORDER');
+
+    const counts = groupCounts();
+    const missing = option.order.filter((group) => counts[group] === 0);
+    const printed = effectiveOrder(option.order).map((g) => g.toUpperCase()).join(' â†’ ');
+    showToast('ORDER Â· ' + printed + (missing.length ? ' Â· ' + missing.map((m) => m.toUpperCase()).join('/') + ' EMPTY' : ''));
   });
 
   document.getElementById('legendList').addEventListener('change', (event) => {
@@ -704,12 +707,49 @@ function selectedOrder() {
   return PRINT_ORDERS[select.selectedIndex] || PRINT_ORDERS[0];
 }
 
+/** Groups that actually contain segments in this model. */
+function groupCounts() {
+  const counts = state.parsedResult ? state.parsedResult.stats.counts : null;
+  if (!counts) return { outer: 0, inner: 0, infill: 0 };
+  return {
+    outer: counts.outer,
+    inner: counts.inner,
+    infill: counts.top + counts.bottom + counts.infill,
+  };
+}
+
+/**
+ * The order that can actually be printed: empty groups are dropped, because a
+ * model with no inner walls cannot put "inner" anywhere.
+ */
+function effectiveOrder(order = state.order) {
+  const counts = groupCounts();
+  return order.filter((group) => counts[group] > 0);
+}
+
 function updateOrderLabel() {
   const option = selectedOrder();
+  const counts = groupCounts();
+  const effective = effectiveOrder(option.order);
+  const missing = option.order.filter((group) => counts[group] === 0);
+
   const element = document.getElementById('statOrder');
-  if (element) element.textContent = `PRINT ORDER: ${option.label}`;
+  if (element) {
+    element.textContent = `PRINT ORDER: ${option.label}` +
+      (missing.length ? `  Â·  no ${missing.join(', ')} in this model` : '');
+  }
+
   const chip = document.getElementById('orderChip');
-  if (chip) chip.textContent = option.order.map((group) => group.toUpperCase()).join(' → ');
+  if (chip) {
+    chip.textContent = effective.map((group) => group.toUpperCase()).join(' â†’ ') +
+      (missing.length ? ` Â· ${missing.map((m) => m.toUpperCase()).join('/')} EMPTY` : '');
+  }
+
+  const hint = document.getElementById('orderHint');
+  if (hint) {
+    hint.textContent =
+      `THIS MODEL: OUTER ${counts.outer} Â· INNER ${counts.inner} Â· INFILL ${counts.infill} SEGMENTS`;
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -757,7 +797,7 @@ function updateStats(result) {
     return `<div class="struct-row">
       <span class="cat-swatch" style="background:#${STYLE[cat].color.toString(16).padStart(6, '0')}"></span>
       <span class="cat-name">${STYLE[cat].label}</span>
-      <span class="cat-size">${metres.toFixed(2)} m · ${pct}%</span>
+      <span class="cat-size">${metres.toFixed(2)} m Â· ${pct}%</span>
     </div>`;
   }).join('');
   document.getElementById('statStruct').innerHTML = rows;
@@ -773,7 +813,7 @@ function updateStats(result) {
     const pct = (n) => Math.round((n / total) * 100);
     set('statResolution',
       `SYNTAX: ${resolution.slicer.toUpperCase()} (${resolution.dialect})\n` +
-      `comment ${pct(resolution.byComment)}% · geometry ${pct(resolution.byGeometry)}% · walls ${pct(resolution.byTopology)}%`);
+      `comment ${pct(resolution.byComment)}% Â· geometry ${pct(resolution.byGeometry)}% Â· walls ${pct(resolution.byTopology)}%`);
   }
 
   set('perfDisplay', `PARSED IN ${s.durationMs}ms`);
@@ -855,7 +895,7 @@ async function loadText(text, name) {
     applyScrub();
     hideLoader();
 
-    document.title = name ? `${name} — G-code Visualiser` : 'G-code Visualiser';
+    document.title = name ? `${name} â€” G-code Visualiser` : 'G-code Visualiser';
   } catch (err) {
     console.error(err);
     showError('PARSE FAILED: ' + (err && err.message ? err.message : String(err)));
@@ -908,7 +948,7 @@ function exportReordered() {
     });
     const base = (state.fileName || 'print').replace(/\.(gcode|gco|nc|txt)$/i, '');
     downloadText(`${base}-${option.id}.gcode`, gcode);
-    showToast('EXPORTED · ' + option.label.toUpperCase());
+    showToast('EXPORTED Â· ' + option.label.toUpperCase());
   } catch (err) {
     console.error(err);
     showError('EXPORT FAILED: ' + (err && err.message ? err.message : String(err)));
@@ -1003,3 +1043,4 @@ window.__viewer = {
   timeline: () => model.timeline,
   export: exportReordered,
 };
+
