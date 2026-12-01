@@ -288,11 +288,10 @@ function arcPoints(sx, sy, sz, ex, ey, ez, cx, cy, clockwise) {
 const GRID_CELL = 0.5; // mm
 const GRID_PAD = 4; // cells of padding around the layer bounds
 
-// Neighbour tests: how finely a segment is sampled, how wide the probe is, and
-// how much of a segment must be covered for the layer above/below to count.
-// The probe is deliberately about one extrusion width: something standing ON a
-// surface (a wall, a rib) must not turn the whole surface into "not top".
-const NEIGHBOUR_RADIUS = 0; // in grid cells, so ~0.5 mm
+// Neighbour tests. Coverage is measured against *fill* only (wall material above
+// a surface is a feature standing on it, not a layer covering it), on a coarse
+// 2 mm grid so sparse infill above still registers.
+const COARSE_BLOCK = 4; // grid cells per coarse cell (4 * 0.5 mm = 2 mm)
 const COVERAGE_SAMPLES = 9;
 const COVERAGE_THRESHOLD = 0.5;
 
@@ -322,6 +321,10 @@ function buildGrid(layer, wallMask) {
   const h = Math.max(1, Math.ceil((maxY - minY) / cell) + GRID_PAD * 2 + 1);
   const material = new Uint8Array(w * h);
   const wall = wallMask ? new Uint8Array(w * h) : null;
+  const fill = new Uint8Array(w * h);
+  const fillW = Math.ceil(w / COARSE_BLOCK);
+  const fillH = Math.ceil(h / COARSE_BLOCK);
+  const fillCoarse = new Uint8Array(fillW * fillH);
   const step = cell * 0.5;
 
   for (let i = 0, k = 0; i < n; i += 6, k++) {
@@ -338,12 +341,17 @@ function buildGrid(layer, wallMask) {
       if (gx >= 0 && gx < w && gy >= 0 && gy < h) {
         const index = gy * w + gx;
         material[index] = 1;
-        if (isWallSegment) wall[index] = 1;
+        if (isWallSegment) {
+          wall[index] = 1;
+        } else {
+          fill[index] = 1;
+          fillCoarse[((gy / COARSE_BLOCK) | 0) * fillW + ((gx / COARSE_BLOCK) | 0)] = 1;
+        }
       }
     }
   }
 
-  return { material, wall, w, h, x0, y0, cell };
+  return { material, wall, fill, fillW, fillH, fillCoarse, w, h, x0, y0, cell };
 }
 
 /** 3x3 dilation: closes sub-cell gaps so a wall band reads as one solid strip. */
@@ -425,36 +433,37 @@ function outerWallCells(grid) {
   return seen;
 }
 
-function occupiedNear(grid, mask, x, y, radius) {
-  if (!grid || !mask) return false;
-  const cx = ((x - grid.x0) / grid.cell) | 0;
-  const cy = ((y - grid.y0) / grid.cell) | 0;
-  const { w, h } = grid;
-  const xLo = Math.max(0, cx - radius), xHi = Math.min(w - 1, cx + radius);
-  const yLo = Math.max(0, cy - radius), yHi = Math.min(h - 1, cy + radius);
-  for (let gy = yLo; gy <= yHi; gy++) {
-    const row = gy * w;
-    for (let gx = xLo; gx <= xHi; gx++) {
-      if (mask[row + gx]) return true;
-    }
-  }
-  return false;
-}
-
 /**
- * Fraction of a segment with material in the neighbouring layer.
+ * Fraction of a segment with fill material in the neighbouring layer.
  *
  * This has to be a ratio, not a yes/no probe. A thin wall standing on top of a
  * surface (an arm, a rib, a boss) would otherwise mark the whole surface below
  * it as "covered", which is how a part whose top is mostly open air ends up
  * with no top surface at all.
  */
+/** Is there fill material within roughly one coarse cell of this point? */
+function coarseFilled(grid, x, y) {
+  if (!grid) return false;
+  const cx = ((x - grid.x0) / (grid.cell * COARSE_BLOCK)) | 0;
+  const cy = ((y - grid.y0) / (grid.cell * COARSE_BLOCK)) | 0;
+  const { fillCoarse, fillW, fillH } = grid;
+  const xLo = Math.max(0, cx - 1), xHi = Math.min(fillW - 1, cx + 1);
+  const yLo = Math.max(0, cy - 1), yHi = Math.min(fillH - 1, cy + 1);
+  for (let gy = yLo; gy <= yHi; gy++) {
+    const row = gy * fillW;
+    for (let gx = xLo; gx <= xHi; gx++) {
+      if (fillCoarse[row + gx]) return true;
+    }
+  }
+  return false;
+}
+
 function neighbourCoverage(grid, x1, y1, x2, y2) {
   if (!grid) return 0;
   let hits = 0;
   for (let i = 0; i < COVERAGE_SAMPLES; i++) {
     const t = (i + 0.5) / COVERAGE_SAMPLES;
-    if (occupiedNear(grid, grid.material, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, NEIGHBOUR_RADIUS)) hits++;
+    if (coarseFilled(grid, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)) hits++;
   }
   return hits / COVERAGE_SAMPLES;
 }

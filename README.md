@@ -19,6 +19,21 @@ drawing one undifferentiated blob of extrusion.
 Each category can be toggled from the legend, and the viewer reports how many metres of
 filament went into each one.
 
+## Timeline
+
+Two sliders scrub the print in time:
+
+- the **left rail** picks the layer (1 … N);
+- the **bottom slider** scrubs within that layer.
+
+Dragging either drops into a print simulation: a single geometry built in true
+print order, revealed up to the current segment, so you watch the nozzle fill the
+layer. At the top of the range the view returns to the normal per-structure
+render. **▶** plays the whole print at a realistic rate (derived from the file's
+own time estimate), advancing layer by layer.
+
+![mobile layout](docs/preview-mobile.png)
+
 ## How the structure is decided
 
 Resolution is an explicit three-stage pipeline, and the UI reports the split:
@@ -85,6 +100,12 @@ npm start          # http://127.0.0.1:8123
 npm test           # parser unit tests
 npm run demo       # regenerate samples/demo.gcode
 ```
+
+The UI keeps the viewport clear: only the layer rail, the time bar and two
+buttons are on screen. Everything else lives behind **i** (stats, structure
+breakdown, syntax report) and **⚙** (mode, print order, visibility, file actions),
+so nothing is cropped on a phone. The canvas is sized from its container with
+`100dvh` and safe-area insets rather than `100vh`.
 
 Open `http://127.0.0.1:8123/?url=samples/demo.gcode` to load a model directly, or click
 **DEMO**. Any CORS-readable URL works with `?url=`.

@@ -22,20 +22,29 @@ const STYLE = {
 // Opaque first: depth testing resolves it exactly.
 const MODES = ['fixedOpaque', 'fixedTransparent', 'varTransparent', 'varOpaque'];
 const MODE_LABELS = ['FIXED (OPAQUE)', 'FIXED (TR)', 'VAR (TR)', 'VAR (OPAQUE)'];
-
 const TRANSPARENT_MODES = new Set(['fixedTransparent', 'varTransparent']);
-// Cap on depth-sorted draw batches. Up to this many layers are drawn one by one,
-// beyond it consecutive layers are merged into bands.
 const MAX_BANDS = 700;
 const TRANSPARENT_OPACITY = 0.45;
 
+const CATEGORY_RGB = {};
+for (const key of CATEGORIES) {
+  CATEGORY_RGB[key] = [
+    ((STYLE[key].color >> 16) & 255) / 255,
+    ((STYLE[key].color >> 8) & 255) / 255,
+    (STYLE[key].color & 255) / 255,
+  ];
+}
+const INDEX_TO_CATEGORY = ['outer', 'inner', 'top', 'bottom', 'infill'];
+
 let scene, camera, renderer, controls, grid;
+let container;
 
 const model = {
-  opaque: { fixed: {}, var: {} },        // category -> single merged object
-  transparent: { fixed: [], var: [] },   // depth-sorted list of layer/band objects
+  opaque: { fixed: {}, var: {} },
+  transparent: { fixed: [], var: [] },
   materials: [],
   layerYs: [],
+  timeline: null,
 };
 
 const state = {
@@ -47,9 +56,24 @@ const state = {
   segments: {},
   layerInfo: [],
   lengths: {},
+
   parsedResult: null,
   parsedText: '',
   fileName: '',
+
+  layers: 0,
+  layer: 0,
+  frac: 1,
+  playing: false,
+  scrub: false,
+
+  totalSegments: 0,
+  layerStart: null,
+  layerCount: null,
+  layerEStart: null,
+  layerETotal: null,
+  totalE: 0,
+  totalTime: 0,
 };
 
 /* ------------------------------------------------------------------ *
@@ -57,18 +81,15 @@ const state = {
  * ------------------------------------------------------------------ */
 
 function init() {
-  const container = document.getElementById('canvas-container');
+  container = document.getElementById('canvas-container');
+
   scene = new THREE.Scene();
   scene.background = new THREE.Color(0x071014);
 
-  const width = container.clientWidth || window.innerWidth;
-  const height = container.clientHeight || window.innerHeight;
-
-  camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 20000);
+  camera = new THREE.PerspectiveCamera(45, 1, 0.1, 20000);
   camera.position.set(160, 160, 160);
 
   renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setSize(width, height);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   container.appendChild(renderer.domElement);
 
@@ -79,7 +100,6 @@ function init() {
     MIDDLE: THREE.MOUSE.PAN,
     RIGHT: THREE.MOUSE.ROTATE,
   };
-  // Layer order for transparency depends only on where the camera is along Z.
   controls.addEventListener('change', updateLayerOrder);
 
   grid = new THREE.GridHelper(200, 40, 0x39ff14, 0x112211);
@@ -87,7 +107,8 @@ function init() {
   grid.material.opacity = 0.18;
   scene.add(grid);
 
-  buildLegend();
+  resize();
+  buildSettings();
   bindUI();
   animate();
 
@@ -97,55 +118,29 @@ function init() {
   else if (params.has('demo')) loadDemo();
 }
 
-function buildLegend() {
-  const box = document.getElementById('legend');
-  box.querySelectorAll('.legend-item').forEach((n) => n.remove());
+function resize() {
+  const width = container.clientWidth || window.innerWidth;
+  const height = container.clientHeight || window.innerHeight;
+  if (width === 0 || height === 0) return;
 
-  for (const cat of CATEGORIES) {
-    const item = document.createElement('div');
-    item.className = 'legend-item' + (state.visible[cat] ? '' : ' disabled');
-    item.dataset.cat = cat;
-    item.innerHTML =
-      `<span class="legend-color" style="background:#${STYLE[cat].color.toString(16).padStart(6, '0')}"></span>` +
-      `<span class="legend-label">${STYLE[cat].label}</span>` +
-      `<span class="legend-size"></span>`;
-    item.addEventListener('click', () => {
-      state.visible[cat] = !state.visible[cat];
-      item.classList.toggle('disabled', !state.visible[cat]);
-      updateVisibility();
-    });
-    box.appendChild(item);
+  camera.aspect = width / height;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(width, height, false);
+
+  for (const material of model.materials) {
+    if (material.resolution) material.resolution.set(width, height);
   }
-
-  const gridItem = document.createElement('div');
-  gridItem.className = 'legend-item' + (state.visible.grid ? '' : ' disabled');
-  gridItem.dataset.cat = 'grid';
-  gridItem.innerHTML = `<span class="legend-color" style="background:#39ff14"></span><span class="legend-label">GRID</span><span class="legend-size"></span>`;
-  gridItem.addEventListener('click', () => {
-    state.visible.grid = !state.visible.grid;
-    gridItem.classList.toggle('disabled', !state.visible.grid);
-    grid.visible = state.visible.grid;
-  });
-  box.appendChild(gridItem);
 }
 
 /* ------------------------------------------------------------------ *
  * Model building
- *
- * Opaque modes: one merged geometry per category. Depth testing sorts
- * everything correctly, so no ordering work is needed.
- *
- * Transparent modes: alpha blending cannot use the depth buffer, so the
- * geometry is split per layer (or per band of layers) and each batch gets an
- * explicit renderOrder, far to near. Layers are parallel planes, so ordering
- * them by camera distance gives exact back-to-front rendering from any angle.
  * ------------------------------------------------------------------ */
 
 function buildModel() {
-  const res = new THREE.Vector2(window.innerWidth, window.innerHeight);
   const info = state.layerInfo || [];
+  const res = new THREE.Vector2(renderer.domElement.width, renderer.domElement.height);
 
-  // --- opaque: merged per category ---
   for (const cat of CATEGORIES) {
     const positions = state.segments[cat];
     if (!positions || positions.length === 0) continue;
@@ -172,7 +167,6 @@ function buildModel() {
     );
   }
 
-  // --- transparent: one batch per layer (or band) per category ---
   const fatMaterials = {};
   const thinMaterials = {};
   for (const cat of CATEGORIES) {
@@ -227,7 +221,6 @@ function buildModel() {
     model.layerYs.push(midY);
   }
 
-  // Travel lines are not tied to a layer; draw them last.
   const travel = state.segments.travel;
   if (travel && travel.length > 0) {
     const style = STYLE.travel;
@@ -263,29 +256,74 @@ function buildModel() {
 }
 
 /**
- * Assigns renderOrder so the farthest layer is drawn first. Layers are stacked
- * along Y, so the distance from the camera along Y is the only thing that
- * decides their order.
+ * Build a single geometry in true print order so the timeline can reveal the
+ * model segment by segment with a draw-count.
  */
-function updateLayerOrder() {
-  const count = model.layerYs.length;
-  if (count === 0) return;
+function buildTimeline() {
+  const layers = state.parsedResult && state.parsedResult.layers;
+  if (!layers || layers.length === 0) return;
 
-  const camY = camera.position.y;
-  const ranked = model.layerYs
-    .map((y, index) => ({ index, distance: Math.abs(camY - y) }))
-    .sort((a, b) => b.distance - a.distance);
+  const positions = [];
+  const colors = [];
+  const layerStart = new Int32Array(layers.length);
+  const layerCount = new Int32Array(layers.length);
+  const layerEStart = new Float32Array(layers.length);
+  const layerETotal = new Float32Array(layers.length);
 
-  const order = new Array(count);
-  ranked.forEach((entry, rank) => { order[entry.index] = rank; });
+  let count = 0;
+  let eTotal = 0;
 
-  for (const list of [model.transparent.fixed, model.transparent.var]) {
-    for (const object of list) {
-      const layer = object.userData.layer;
-      if (layer < 0) continue; // travel keeps its fixed order
-      object.renderOrder = order[layer];
+  for (let li = 0; li < layers.length; li++) {
+    const layer = layers[li];
+    layerStart[li] = count;
+    layerEStart[li] = eTotal;
+
+    let layerE = 0;
+    for (let i = 0; i < layer.cats.length; i++) {
+      const catIndex = layer.cats[i];
+      if (catIndex === 255) continue;
+      const name = INDEX_TO_CATEGORY[catIndex];
+      if (!state.visible[name]) continue;
+
+      const s = i * 6;
+      positions.push(
+        layer.coords[s], layer.coords[s + 2], -layer.coords[s + 1],
+        layer.coords[s + 3], layer.coords[s + 5], -layer.coords[s + 4],
+      );
+      const rgb = CATEGORY_RGB[name];
+      colors.push(rgb[0], rgb[1], rgb[2], rgb[0], rgb[1], rgb[2]);
+      count++;
+      layerE += layer.e[i] || 0;
     }
+
+    layerCount[li] = count - layerStart[li];
+    layerETotal[li] = layerE;
+    eTotal += layerE;
   }
+
+  const res = new THREE.Vector2(renderer.domElement.width, renderer.domElement.height);
+  const geometry = new LineSegmentsGeometry();
+  geometry.setPositions(positions);
+  geometry.setColors(colors);
+  geometry.instanceCount = 0;
+
+  const material = new LineMaterial({
+    vertexColors: true,
+    linewidth: 0.45,
+    worldUnits: true,
+    resolution: res,
+  });
+
+  state.totalSegments = count;
+  state.layerStart = layerStart;
+  state.layerCount = layerCount;
+  state.layerEStart = layerEStart;
+  state.layerETotal = layerETotal;
+  state.totalE = eTotal;
+
+  model.timeline = { object: new LineSegments2(geometry, material), geometry, material, count };
+  model.timeline.object.frustumCulled = false;
+  model.materials.push(material);
 }
 
 /* ------------------------------------------------------------------ *
@@ -324,16 +362,48 @@ function activeObjects() {
   return objects;
 }
 
-function updateVisibility() {
+function refreshScene() {
   for (const object of allObjects()) scene.remove(object);
-  for (const object of activeObjects()) scene.add(object);
+  if (model.timeline) scene.remove(model.timeline.object);
+
+  if (state.scrub && model.timeline) {
+    scene.add(model.timeline.object);
+  } else {
+    for (const object of activeObjects()) scene.add(object);
+  }
   updateLayerOrder();
+}
+
+function updateLayerOrder() {
+  const count = model.layerYs.length;
+  if (count === 0) return;
+
+  const camY = camera.position.y;
+  const ranked = model.layerYs
+    .map((y, index) => ({ index, distance: Math.abs(camY - y) }))
+    .sort((a, b) => b.distance - a.distance);
+
+  const order = new Array(count);
+  ranked.forEach((entry, rank) => { order[entry.index] = rank; });
+
+  for (const list of [model.transparent.fixed, model.transparent.var]) {
+    for (const object of list) {
+      const layer = object.userData.layer;
+      if (layer < 0) continue;
+      object.renderOrder = order[layer];
+    }
+  }
 }
 
 function clearModel() {
   for (const object of allObjects()) {
     scene.remove(object);
     object.geometry.dispose();
+  }
+  if (model.timeline) {
+    scene.remove(model.timeline.object);
+    model.timeline.geometry.dispose();
+    model.timeline = null;
   }
   for (const material of model.materials) material.dispose();
 
@@ -358,7 +428,16 @@ function autoFit() {
   camera.far = Math.max(1000, span * 60);
   camera.updateProjectionMatrix();
 
-  camera.position.set(centre.x + span * 1.1, centre.y + span * 0.9, centre.z + span * 1.1);
+  // Fit both axes: on a portrait phone the horizontal field of view is narrow,
+  // so the vertical fit alone would push the model off both sides.
+  const vFov = (camera.fov * Math.PI) / 180;
+  const fitHeight = (span * 0.5) / Math.tan(vFov / 2);
+  const fitWidth = (fitHeight / Math.max(0.35, camera.aspect)) * 1.15;
+  // 1.16 leaves room for the layer rail and the time bar overlaying the canvas.
+  const distance = Math.max(fitHeight, fitWidth) * 1.35 * 1.16;
+
+  const direction = new THREE.Vector3(1, 0.85, 1).normalize();
+  camera.position.copy(centre).addScaledVector(direction, distance);
   controls.target.copy(centre);
   controls.update();
 
@@ -368,16 +447,199 @@ function autoFit() {
 }
 
 /* ------------------------------------------------------------------ *
- * Stats
+ * Timeline
  * ------------------------------------------------------------------ */
 
-function formatTime(seconds) {
-  if (!seconds || Number.isNaN(seconds)) return '--';
+function currentCount() {
+  if (!state.layerCount) return 0;
+  const li = Math.min(Math.max(state.layer, 0), state.layers - 1);
+  const base = state.layerStart[li];
+  const count = state.layerCount[li];
+  return base + Math.round(state.frac * count);
+}
+
+function applyScrub() {
+  if (!model.timeline) return;
+
+  const n = currentCount();
+  const wantScrub = n < state.totalSegments;
+
+  if (wantScrub !== state.scrub) {
+    state.scrub = wantScrub;
+    refreshScene();
+  }
+
+  if (state.scrub) model.timeline.geometry.instanceCount = n;
+  updateLabels(n);
+}
+
+const fmtTime = (seconds) => {
+  if (!seconds || !isFinite(seconds) || seconds <= 0) return '--';
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = Math.round(seconds % 60);
-  return h > 0 ? `${h}h ${m}m` : `${m}m ${s}s`;
+  return h > 0 ? `${h}h ${m}m` : `${m}m ${String(s).padStart(2, '0')}s`;
+};
+
+function updateLabels(n) {
+  const li = Math.min(Math.max(state.layer, 0), Math.max(state.layers - 1, 0));
+  document.getElementById('layerLabel').textContent = state.layers
+    ? `L ${li + 1}/${state.layers}`
+    : 'L --';
+
+  let elapsed = 0;
+  if (state.totalE > 0 && state.layerEStart) {
+    const within = state.layerETotal[li] * state.frac;
+    elapsed = state.totalTime * ((state.layerEStart[li] + within) / state.totalE);
+  }
+  document.getElementById('timeElapsed').textContent = state.totalTime ? fmtTime(elapsed) : '--';
+  document.getElementById('timeTotal').textContent = state.totalTime ? fmtTime(state.totalTime) : '--';
 }
+
+function syncSliders() {
+  document.getElementById('layerSlider').value = String(state.layer);
+  document.getElementById('timeSlider').value = String(Math.round(state.frac * 1000));
+}
+
+function setLayer(value) {
+  state.layer = Math.min(Math.max(0, value), Math.max(state.layers - 1, 0));
+  applyScrub();
+}
+
+function setFraction(value) {
+  state.frac = Math.min(Math.max(0, value), 1);
+  applyScrub();
+}
+
+function stopPlay() {
+  state.playing = false;
+  document.getElementById('playBtn').textContent = '▶';
+}
+
+function togglePlay() {
+  if (!state.layers) return;
+  if (state.playing) { stopPlay(); return; }
+
+  if (state.layer >= state.layers - 1 && state.frac >= 1) {
+    state.layer = 0;
+    state.frac = 0;
+    syncSliders();
+  }
+  state.playing = true;
+  document.getElementById('playBtn').textContent = '❚❚';
+}
+
+/* ------------------------------------------------------------------ *
+ * UI
+ * ------------------------------------------------------------------ */
+
+function buildSettings() {
+  const modeSelect = document.getElementById('modeSelect');
+  MODE_LABELS.forEach((label, index) => {
+    const option = document.createElement('option');
+    option.value = String(index);
+    option.textContent = label;
+    modeSelect.appendChild(option);
+  });
+  modeSelect.value = String(state.modeIdx);
+
+  const orderSelect = document.getElementById('orderSelect');
+  for (const option of PRINT_ORDERS) {
+    const element = document.createElement('option');
+    element.value = option.id;
+    element.textContent = option.label;
+    orderSelect.appendChild(element);
+  }
+
+  const list = document.getElementById('legendList');
+  for (const cat of CATEGORIES) {
+    const row = document.createElement('label');
+    row.className = 'cat-toggle';
+    row.innerHTML =
+      `<input type="checkbox" ${state.visible[cat] ? 'checked' : ''} data-cat="${cat}">` +
+      `<span class="cat-swatch" style="background:#${STYLE[cat].color.toString(16).padStart(6, '0')}"></span>` +
+      `<span class="cat-name">${STYLE[cat].label}</span>` +
+      `<span class="cat-size" data-size="${cat}"></span>`;
+    list.appendChild(row);
+  }
+}
+
+function bindUI() {
+  document.getElementById('layerSlider').addEventListener('input', (event) => {
+    stopPlay();
+    state.layer = parseInt(event.target.value, 10) || 0;
+    applyScrub();
+  });
+
+  document.getElementById('timeSlider').addEventListener('input', (event) => {
+    stopPlay();
+    state.frac = (parseInt(event.target.value, 10) || 0) / 1000;
+    applyScrub();
+  });
+
+  document.getElementById('playBtn').addEventListener('click', togglePlay);
+
+  document.getElementById('modeSelect').addEventListener('change', (event) => {
+    state.modeIdx = parseInt(event.target.value, 10) || 0;
+    refreshScene();
+    autoFit();
+  });
+
+  document.getElementById('legendList').addEventListener('change', (event) => {
+    const cat = event.target.dataset && event.target.dataset.cat;
+    if (!cat) return;
+    state.visible[cat] = event.target.checked;
+    event.target.closest('.cat-toggle').classList.toggle('off', !event.target.checked);
+    rebuildTimeline();
+  });
+
+  document.getElementById('importBtn').addEventListener('click', () => {
+    document.getElementById('fileInput').click();
+  });
+
+  document.getElementById('demoBtn').addEventListener('click', () => loadDemo());
+  document.getElementById('exportBtn').addEventListener('click', exportReordered);
+
+  document.getElementById('resetViewBtn').addEventListener('click', () => {
+    autoFit();
+  });
+
+  document.getElementById('fileInput').addEventListener('change', (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => loadText(String(reader.result), file.name);
+    reader.readAsText(file);
+  });
+
+  document.getElementById('infoBtn').addEventListener('click', () => openSheet('infoSheet'));
+  document.getElementById('settingsBtn').addEventListener('click', () => openSheet('settingsSheet'));
+
+  for (const close of document.querySelectorAll('[data-close]')) {
+    close.addEventListener('click', closeSheets);
+  }
+  document.getElementById('scrim').addEventListener('click', closeSheets);
+
+  window.addEventListener('resize', resize);
+  if (window.ResizeObserver && container) {
+    new ResizeObserver(() => resize()).observe(container);
+  }
+}
+
+function openSheet(id) {
+  closeSheets();
+  document.getElementById(id).classList.add('open');
+  document.getElementById('scrim').classList.add('open');
+}
+
+function closeSheets() {
+  for (const sheet of document.querySelectorAll('.sheet')) sheet.classList.remove('open');
+  document.getElementById('scrim').classList.remove('open');
+}
+
+/* ------------------------------------------------------------------ *
+ * Stats
+ * ------------------------------------------------------------------ */
 
 function measureLengths(segments) {
   const out = {};
@@ -398,39 +660,48 @@ function measureLengths(segments) {
 
 function updateStats(result) {
   const s = result.stats;
-  const set = (id, value) => { document.getElementById(id).textContent = value; };
+  const set = (id, value) => {
+    const element = document.getElementById(id);
+    if (element) element.textContent = value;
+  };
 
   set('statLayers', s.layers);
-  set('statH', s.layerHeight.toFixed(2));
-  set('statLen', s.filament.toFixed(2));
-  set('statWeight', Math.round(s.weight));
-  set('statTime', formatTime(s.time));
+  set('statH', s.layerHeight.toFixed(2) + ' mm');
+  set('statTotalH', s.height.toFixed(1) + ' mm');
+  set('statLen', s.filament.toFixed(2) + ' m');
+  set('statWeight', Math.round(s.weight) + ' g');
+  set('statTime', fmtTime(s.time));
+
+  state.totalTime = s.time || 0;
 
   state.lengths = measureLengths(state.segments);
-  const parts = CATEGORIES
-    .filter((c) => c !== 'travel')
-    .map((c) => `${STYLE[c].label.split(' ')[0]} ${state.lengths[c].toFixed(2)}m`);
-  set('statStruct', parts.join('  ·  '));
+  const rows = CATEGORIES.map((cat) => {
+    const metres = state.lengths[cat];
+    const total = Object.values(state.lengths).reduce((a, b) => a + b, 0) || 1;
+    const pct = Math.round((metres / total) * 100);
+    return `<div class="struct-row">
+      <span class="cat-swatch" style="background:#${STYLE[cat].color.toString(16).padStart(6, '0')}"></span>
+      <span class="cat-name">${STYLE[cat].label}</span>
+      <span class="cat-size">${metres.toFixed(2)} m · ${pct}%</span>
+    </div>`;
+  }).join('');
+  document.getElementById('statStruct').innerHTML = rows;
 
   for (const cat of CATEGORIES) {
-    const el = document.querySelector(`.legend-item[data-cat="${cat}"] .legend-size`);
-    if (el) el.textContent = `${state.lengths[cat].toFixed(1)}m`;
+    const element = document.querySelector(`[data-size="${cat}"]`);
+    if (element) element.textContent = `${state.lengths[cat].toFixed(1)}m`;
   }
-
-  const perf = document.getElementById('perfDisplay');
-  if (perf) perf.textContent = `PARSED IN ${s.durationMs}ms`;
 
   const resolution = s.resolution;
   if (resolution) {
     const total = resolution.byComment + resolution.byGeometry + resolution.byTopology || 1;
     const pct = (n) => Math.round((n / total) * 100);
-    document.getElementById('statResolution').textContent =
-      `SYNTAX: ${resolution.slicer.toUpperCase()} (${resolution.dialect})` +
-      `  ·  COMMENT ${pct(resolution.byComment)}%` +
-      `  ·  GEOMETRY ${pct(resolution.byGeometry)}%` +
-      `  ·  WALLS ${pct(resolution.byTopology)}%`;
+    set('statResolution',
+      `SYNTAX: ${resolution.slicer.toUpperCase()} (${resolution.dialect})\n` +
+      `comment ${pct(resolution.byComment)}% · geometry ${pct(resolution.byGeometry)}% · walls ${pct(resolution.byTopology)}%`);
   }
 
+  set('perfDisplay', `PARSED IN ${s.durationMs}ms`);
   document.body.dataset.layerCount = String(s.layers);
 }
 
@@ -458,9 +729,21 @@ function showError(message) {
   document.getElementById('progress').textContent = '';
 }
 
+function rebuildTimeline() {
+  if (!state.parsedResult) return;
+  if (model.timeline) {
+    scene.remove(model.timeline.object);
+    model.timeline.geometry.dispose();
+    model.timeline.material.dispose();
+    model.timeline = null;
+  }
+  buildTimeline();
+  applyScrub();
+}
+
 async function loadText(text, name) {
   showLoader('PARSING G-CODE...');
-  await new Promise((r) => setTimeout(r, 0)); // let the loader paint
+  await new Promise((r) => setTimeout(r, 0));
 
   try {
     const result = await parseGCode(text, {
@@ -475,14 +758,27 @@ async function loadText(text, name) {
     state.parsedResult = result;
     state.parsedText = text;
     state.fileName = name || 'print.gcode';
+
+    state.layers = result.layerInfo.length;
+    state.layer = Math.max(0, state.layers - 1);
+    state.frac = 1;
+    state.scrub = false;
+
     clearModel();
     buildModel();
-    updateVisibility();
+    buildTimeline();
+
+    const layerSlider = document.getElementById('layerSlider');
+    layerSlider.max = String(Math.max(0, state.layers - 1));
+    syncSliders();
+
+    refreshScene();
     autoFit();
     updateStats(result);
+    applyScrub();
     hideLoader();
 
-    if (name) document.title = `${name} — G-code Visualiser`;
+    document.title = name ? `${name} — G-code Visualiser` : 'G-code Visualiser';
   } catch (err) {
     console.error(err);
     showError('PARSE FAILED: ' + (err && err.message ? err.message : String(err)));
@@ -542,72 +838,41 @@ function exportReordered() {
 }
 
 /* ------------------------------------------------------------------ *
- * UI
- * ------------------------------------------------------------------ */
-
-function bindUI() {
-  document.getElementById('importBtn').addEventListener('click', () => {
-    document.getElementById('fileInput').click();
-  });
-
-  document.getElementById('demoBtn').addEventListener('click', () => loadDemo());
-
-  const orderSelect = document.getElementById('orderSelect');
-  for (const option of PRINT_ORDERS) {
-    const element = document.createElement('option');
-    element.value = option.id;
-    element.textContent = option.label;
-    orderSelect.appendChild(element);
-  }
-  document.getElementById('exportBtn').addEventListener('click', exportReordered);
-
-  document.getElementById('fileInput').addEventListener('change', (event) => {
-    const file = event.target.files && event.target.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => loadText(String(reader.result), file.name);
-    reader.readAsText(file);
-  });
-
-  document.getElementById('modeToggle').addEventListener('click', (event) => {
-    state.modeIdx = (state.modeIdx + 1) % MODES.length;
-    event.currentTarget.textContent = `MODE: ${MODE_LABELS[state.modeIdx]}`;
-    updateVisibility();
-    autoFit();
-  });
-
-  let pasteTimer = 0;
-  document.getElementById('gcodeInput').addEventListener('input', (event) => {
-    const text = event.target.value;
-    if (text.length < 200) return;
-    clearTimeout(pasteTimer);
-    pasteTimer = setTimeout(() => loadText(text, 'pasted.gcode'), 500);
-  });
-
-  window.addEventListener('resize', () => {
-    const container = document.getElementById('canvas-container');
-    const w = container.clientWidth || window.innerWidth;
-    const h = container.clientHeight || window.innerHeight;
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-    renderer.setSize(w, h);
-    for (const material of model.materials) {
-      if (material.resolution) material.resolution.set(w, h);
-    }
-  });
-}
-
-/* ------------------------------------------------------------------ *
- * Render loop
+ * Loop
  * ------------------------------------------------------------------ */
 
 let lastFrame = 0;
+let lastTick = 0;
+
 function animate(now = 0) {
   requestAnimationFrame(animate);
+
+  if (state.playing && state.totalSegments > 0) {
+    const dt = lastTick ? Math.min(0.1, (now - lastTick) / 1000) : 0;
+    const layerSeconds = state.totalTime > 0
+      ? Math.max(0.2, state.totalTime / Math.max(1, state.layers))
+      : 1.5;
+
+    state.frac += dt / layerSeconds;
+    while (state.frac >= 1) {
+      if (state.layer < state.layers - 1) {
+        state.layer++;
+        state.frac -= 1;
+      } else {
+        state.frac = 1;
+        stopPlay();
+        break;
+      }
+    }
+    syncSliders();
+    applyScrub();
+  }
+  lastTick = now;
+
   controls.update();
   renderer.render(scene, camera);
 
-  if (now - lastFrame > 500) {
+  if (now - lastFrame > 600) {
     const fps = lastFrame ? Math.round(1000 / (now - lastFrame)) : 0;
     const el = document.getElementById('fpsDisplay');
     if (el && fps > 0) el.textContent = `${fps} FPS`;
@@ -622,7 +887,7 @@ window.__viewer = {
   camera,
   controls,
   state,
-  updateVisibility,
+  updateVisibility: refreshScene,
   topView() {
     const box = new THREE.Box3();
     for (const object of activeObjects()) box.expandByObject(object);
@@ -645,31 +910,18 @@ window.__viewer = {
     controls.target.copy(centre);
     controls.update();
   },
-  bottomView() {
-    const box = new THREE.Box3();
-    for (const object of activeObjects()) box.expandByObject(object);
-    if (box.isEmpty()) return;
-    const centre = box.getCenter(new THREE.Vector3());
-    const size = box.getSize(new THREE.Vector3());
-    const span = Math.max(size.x, size.z);
-    camera.position.set(centre.x, centre.y - span * 1.5, centre.z + 0.01);
-    controls.target.copy(centre);
-    controls.update();
-  },
-  hideTravel() {
-    state.visible.travel = false;
-    updateVisibility();
-  },
   setMode(index) {
     state.modeIdx = index % MODES.length;
-    document.getElementById('modeToggle').textContent = `MODE: ${MODE_LABELS[state.modeIdx]}`;
-    updateVisibility();
+    document.getElementById('modeSelect').value = String(state.modeIdx);
+    refreshScene();
     autoFit();
   },
-  export: exportReordered,
-  transparentMode() {
-    this.setMode(1);
+  setProgress(layer, fraction) {
+    state.layer = layer;
+    state.frac = fraction;
+    syncSliders();
+    applyScrub();
   },
+  timeline: () => model.timeline,
+  export: exportReordered,
 };
-
-
