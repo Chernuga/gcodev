@@ -236,6 +236,18 @@
   #perfDisplay, #fpsDisplay{ color: #fff; }
 
   #fileInput{ display: none; }
+
+  .toast{
+    position: absolute; z-index: 40; left: 50%;
+    top: calc(env(safe-area-inset-top) + 56px);
+    transform: translate(-50%, -8px); opacity: 0; pointer-events: none;
+    background: rgba(10,22,27,0.96); border: 1px solid rgba(57,255,20,0.45);
+    color: var(--accent); font-family: var(--mono); font-size: 10px;
+    letter-spacing: .08em; padding: 9px 14px; border-radius: 999px;
+    transition: opacity .2s, transform .2s; white-space: nowrap;
+    max-width: 92vw; overflow: hidden; text-overflow: ellipsis;
+  }
+  .toast.show{ opacity: 1; transform: translate(-50%, 0); }
 </style>
 </head>
 <body>
@@ -289,6 +301,7 @@
     </div>
 
     <div class="note" id="statResolution">SYNTAX: --</div>
+    <div class="note" id="statOrder">PRINT ORDER: --</div>
     <div class="note"><span id="perfDisplay">--</span> · <span id="fpsDisplay">--</span></div>
   </section>
 
@@ -305,6 +318,12 @@
           <option value="1">Fixed · transparent</option>
           <option value="2">Variable · transparent</option>
           <option value="3">Variable · opaque</option>
+        </select>
+      </label>
+      <label class="row"><span>COLOUR</span>
+        <select id="colorSelect">
+          <option value="structure">By structure</option>
+          <option value="sequence">By print order</option>
         </select>
       </label>
     </div>
@@ -331,6 +350,7 @@
   </section>
 
   <div id="loader"><span id="loaderText">PARSING G-CODE...</span> <span id="progress">0</span>%</div>
+  <div class="toast" id="toast"></div>
   <input type="file" id="fileInput" accept=".gcode,.gco,.nc,.txt">
 </div>
 

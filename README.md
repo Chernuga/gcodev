@@ -67,6 +67,12 @@ and one bottom surface.
 The order selector re-sequences each layer into Infill, Outer wall and Inner wall in any of the
 six orders. Top and bottom solid fill travel with Infill, keeping their relative order.
 
+A new order is applied **to the preview immediately**, not just to the exported file: the
+timeline is rebuilt in the chosen sequence, so scrubbing and **▶** play the new order, and a
+toast confirms the change. Switch **COLOUR → By print order** to paint each layer with a
+blue→red ramp by position in the sequence — the quickest way to see what a re-order actually
+changes (walls early, fill late, or the reverse).
+
 **EXPORT** writes a complete G-code file: the original header/start block and footer/end block
 are kept, every other line is regenerated in the chosen order with new travel moves between
 paths. The rewrite switches to relative extrusion (`M83`) so each segment keeps exactly the

@@ -4,7 +4,7 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { CATEGORIES, parseGCode } from './parser.js';
-import { PRINT_ORDERS, generateReorderedGCode } from './reorder.js';
+import { PRINT_ORDERS, GROUP_MEMBERS, generateReorderedGCode } from './reorder.js';
 
 /**
  * Visual style per structure. Widths are in millimetres (worldUnits), so a wall
@@ -60,6 +60,9 @@ const state = {
   parsedResult: null,
   parsedText: '',
   fileName: '',
+
+  order: PRINT_ORDERS[0].order,
+  colorMode: 'structure',
 
   layers: 0,
   layer: 0,
@@ -256,8 +259,9 @@ function buildModel() {
 }
 
 /**
- * Build a single geometry in true print order so the timeline can reveal the
- * model segment by segment with a draw-count.
+ * Build a single geometry in print order so the timeline can reveal the model
+ * segment by segment. The order is the one picked in settings, so changing the
+ * order genuinely re-sequences the preview (and the sequence colour ramp).
  */
 function buildTimeline() {
   const layers = state.parsedResult && state.parsedResult.layers;
@@ -269,6 +273,7 @@ function buildTimeline() {
   const layerCount = new Int32Array(layers.length);
   const layerEStart = new Float32Array(layers.length);
   const layerETotal = new Float32Array(layers.length);
+  const colour = new THREE.Color();
 
   let count = 0;
   let eTotal = 0;
@@ -278,20 +283,41 @@ function buildTimeline() {
     layerStart[li] = count;
     layerEStart[li] = eTotal;
 
-    let layerE = 0;
-    for (let i = 0; i < layer.cats.length; i++) {
-      const catIndex = layer.cats[i];
-      if (catIndex === 255) continue;
-      const name = INDEX_TO_CATEGORY[catIndex];
-      if (!state.visible[name]) continue;
+    // Segment indices for this layer, grouped in the requested print order.
+    const indices = [];
+    for (const group of state.order) {
+      const members = GROUP_MEMBERS[group] || [];
+      for (let i = 0; i < layer.cats.length; i++) {
+        const catIndex = layer.cats[i];
+        if (catIndex === 255) continue;
+        if (members.indexOf(catIndex) === -1) continue;
+        if (!state.visible[INDEX_TO_CATEGORY[catIndex]]) continue;
+        indices.push(i);
+      }
+    }
 
+    let layerE = 0;
+    const inLayer = indices.length;
+
+    for (let pos = 0; pos < inLayer; pos++) {
+      const i = indices[pos];
+      const name = INDEX_TO_CATEGORY[layer.cats[i]];
       const s = i * 6;
+
       positions.push(
         layer.coords[s], layer.coords[s + 2], -layer.coords[s + 1],
         layer.coords[s + 3], layer.coords[s + 5], -layer.coords[s + 4],
       );
-      const rgb = CATEGORY_RGB[name];
-      colors.push(rgb[0], rgb[1], rgb[2], rgb[0], rgb[1], rgb[2]);
+
+      if (state.colorMode === 'sequence' && inLayer > 1) {
+        const t = pos / (inLayer - 1);
+        colour.setHSL((1 - t) * 0.72, 0.85, 0.55);
+        colors.push(colour.r, colour.g, colour.b, colour.r, colour.g, colour.b);
+      } else {
+        const rgb = CATEGORY_RGB[name];
+        colors.push(rgb[0], rgb[1], rgb[2], rgb[0], rgb[1], rgb[2]);
+      }
+
       count++;
       layerE += layer.e[i] || 0;
     }
@@ -366,8 +392,10 @@ function refreshScene() {
   for (const object of allObjects()) scene.remove(object);
   if (model.timeline) scene.remove(model.timeline.object);
 
-  if (state.scrub && model.timeline) {
+  const useTimeline = model.timeline && (state.scrub || state.colorMode === 'sequence');
+  if (useTimeline) {
     scene.add(model.timeline.object);
+    model.timeline.geometry.instanceCount = currentCount();
   } else {
     for (const object of activeObjects()) scene.add(object);
   }
@@ -469,7 +497,9 @@ function applyScrub() {
     refreshScene();
   }
 
-  if (state.scrub) model.timeline.geometry.instanceCount = n;
+  if (model.timeline && (state.scrub || state.colorMode === 'sequence')) {
+    model.timeline.geometry.instanceCount = n;
+  }
   updateLabels(n);
 }
 
@@ -562,6 +592,9 @@ function buildSettings() {
       `<span class="cat-size" data-size="${cat}"></span>`;
     list.appendChild(row);
   }
+
+  state.order = selectedOrder().order;
+  updateOrderLabel();
 }
 
 function bindUI() {
@@ -583,6 +616,19 @@ function bindUI() {
     state.modeIdx = parseInt(event.target.value, 10) || 0;
     refreshScene();
     autoFit();
+  });
+
+  document.getElementById('colorSelect').addEventListener('change', (event) => {
+    state.colorMode = event.target.value;
+    rebuildTimeline(); // colours are baked into the timeline geometry
+  });
+
+  document.getElementById('orderSelect').addEventListener('change', () => {
+    const option = selectedOrder();
+    state.order = option.order;
+    rebuildTimeline();
+    updateOrderLabel();
+    showToast('ORDER · ' + option.label.toUpperCase());
   });
 
   document.getElementById('legendList').addEventListener('change', (event) => {
@@ -635,6 +681,26 @@ function openSheet(id) {
 function closeSheets() {
   for (const sheet of document.querySelectorAll('.sheet')) sheet.classList.remove('open');
   document.getElementById('scrim').classList.remove('open');
+}
+
+let toastTimer = 0;
+function showToast(message) {
+  const toast = document.getElementById('toast');
+  if (!toast) return;
+  toast.textContent = message;
+  toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 2400);
+}
+
+function selectedOrder() {
+  const select = document.getElementById('orderSelect');
+  return PRINT_ORDERS[select.selectedIndex] || PRINT_ORDERS[0];
+}
+
+function updateOrderLabel() {
+  const element = document.getElementById('statOrder');
+  if (element) element.textContent = `PRINT ORDER: ${selectedOrder().label}`;
 }
 
 /* ------------------------------------------------------------------ *
@@ -738,6 +804,7 @@ function rebuildTimeline() {
     model.timeline = null;
   }
   buildTimeline();
+  refreshScene();
   applyScrub();
 }
 
@@ -775,6 +842,7 @@ async function loadText(text, name) {
     refreshScene();
     autoFit();
     updateStats(result);
+    updateOrderLabel();
     applyScrub();
     hideLoader();
 
@@ -831,6 +899,7 @@ function exportReordered() {
     });
     const base = (state.fileName || 'print').replace(/\.(gcode|gco|nc|txt)$/i, '');
     downloadText(`${base}-${option.id}.gcode`, gcode);
+    showToast('EXPORTED · ' + option.label.toUpperCase());
   } catch (err) {
     console.error(err);
     showError('EXPORT FAILED: ' + (err && err.message ? err.message : String(err)));

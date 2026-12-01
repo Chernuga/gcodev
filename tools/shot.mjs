@@ -1,4 +1,4 @@
-﻿/**
+/**
  * Screenshot a page through the Chrome DevTools Protocol.
  * Usage: node tools/shot.mjs <url> <out.png> [waitForSelectorExpr]
  */
@@ -143,6 +143,8 @@ const diag = await send('Runtime.evaluate', {
     layerLabel: (document.getElementById('layerLabel')||{}).textContent || null,
     elapsed: (document.getElementById('timeElapsed')||{}).textContent || null,
     sheetOpen: !!document.querySelector('.sheet.open'),
+    order: window.__viewer && window.__viewer.state.order ? window.__viewer.state.order.join('>') : null,
+    colorMode: window.__viewer ? window.__viewer.state.colorMode : null,
     timeline: (() => {
       const t = window.__viewer && window.__viewer.timeline && window.__viewer.timeline();
       return t ? { count: t.count, instanceCount: t.geometry.instanceCount } : null;

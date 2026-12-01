@@ -13,7 +13,7 @@ const CATEGORY_BY_INDEX = ['outer', 'inner', 'top', 'bottom', 'infill'];
 
 // The three printable groups. Top and bottom are solid *fill*, so they travel
 // with infill and keep their relative order inside it.
-const GROUP_MEMBERS = {
+export const GROUP_MEMBERS = {
   outer: [0],
   inner: [1],
   infill: [2, 3, 4],
