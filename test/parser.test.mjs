@@ -342,6 +342,48 @@ test('recognises the slicer syntax from the header', () => {
   assert.equal(detectSlicer('G1 X0 Y0').dialect, 'none');
 });
 
+test('the part outline is outer and hole walls are inner', async () => {
+  const lines = ['G90', 'M82', 'G1 Z0.2'];
+  let e = 0;
+  let px = 0;
+  let py = 0;
+
+  const move = (x, y) => {
+    e += Math.hypot(x - px, y - py) * 0.04;
+    lines.push(`G1 X${x.toFixed(3)} Y${y.toFixed(3)} E${e.toFixed(5)}`);
+    px = x; py = y;
+  };
+  const jump = (x, y) => {
+    lines.push(`G0 X${x.toFixed(3)} Y${y.toFixed(3)}`);
+    px = x; py = y;
+  };
+  const square = (inset) => {
+    jump(inset, inset);
+    move(20 - inset, inset); move(20 - inset, 20 - inset);
+    move(inset, 20 - inset); move(inset, inset);
+  };
+  const circle = (r) => {
+    jump(10 + r, 10);
+    for (let i = 1; i <= 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      move(10 + Math.cos(a) * r, 10 + Math.sin(a) * r);
+    }
+  };
+
+  lines.push(';TYPE:WALL-OUTER');
+  square(0);
+  square(0.45);
+  circle(5);
+  circle(5.45);
+
+  const { segments } = await parseGCode(lines.join('\n'));
+
+  // Two perimeter squares = 8 segments of outline, both perimeter rings of the
+  // hole = 32 segments facing the void.
+  assert.equal(count(segments, 'outer'), 8, 'the outline is outer, however thick');
+  assert.equal(count(segments, 'inner'), 32, 'walls facing the hole are inner');
+});
+
 test('the "perimeters" wall mode produces real inner walls', async () => {
   const text = buildCube({ style: 'prusa' });
 

@@ -58,13 +58,13 @@ A wall that is 2, 3 or 6 perimeters thick is one wall and all of it is **outer**
 sealed inside material (no path to air) is **inner**. In practice that makes inner walls rare —
 they show up on parts with genuinely enclosed wall runs.
 
-**WALLS → Perimeters decide** is the default: the slicer's own outer/inner labels are used, so the
-2nd and later perimeters are inner walls. That is what makes the Inner group (and the print-order
-feature) meaningful — the demo has `outer 1632 / inner 1728`, your average 2-perimeter part gets a
-real inner group. **WALLS → Thick wall = outer** switches to the topological rule instead, where
-any wall connected to air through wall material is outer; a 2, 3 or 6 perimeter wall then becomes
-one outer wall and the inner group is usually empty. That is a legitimate choice, but it makes
-several print orders indistinguishable, so the UI says so explicitly (`INNER 0`).
+**WALLS → Outline outer · holes inner** is the default. It is geometric: outside air is
+flooded from the border, and a wall is **outer** only if it can be reached from that outside air
+through wall material. A 2, 3 or 6 perimeter wall therefore merges into one outer wall, while the
+walls facing a hole face an enclosed void and are **inner** — hole perimeters are inner even
+though slicers label them "external". **WALLS → Slicer labels** uses the file's own outer/inner
+labels instead (`WALL-OUTER` vs `WALL-INNER`), which is what you want for mimicking the slicer's
+own grouping.
 
 Only the layer that is actually exposed counts as top or bottom; the solid layers behind it
 are internal solid infill, which is why a "3 top/bottom layers" print shows one top surface

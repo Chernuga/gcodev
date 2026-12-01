@@ -375,12 +375,12 @@ function dilate(mask, w, h) {
 }
 
 /**
- * Wall cells reachable from air without leaving wall material.
+ * Wall cells reachable from *outside* air without leaving wall material.
  *
- * "Outer" is a property of the wall as a whole, not of a single loop: in a 2, 3 or
- * 6 perimeter wall the inner loops are wall material all the way to the air, so a
- * flood fill through wall cells marks the entire thick wall as outer. Only a wall
- * sealed inside material stays unmarked, and that is the inner wall.
+ * Outside air is the empty space reachable from the grid border; the void inside
+ * a hole is enclosed by material and is never reached. So the perimeters forming
+ * the part's outline are outer — the whole thick band, because the fill walks
+ * through it — while walls facing a hole are inner.
  */
 function outerWallCells(grid) {
   const { material, wall, w, h } = grid;
@@ -389,6 +389,28 @@ function outerWallCells(grid) {
   const solid = dilate(material, w, h);
   const wallDilated = dilate(wall, w, h);
   const size = w * h;
+
+  // Flood the outside air from the border; hole voids stay unreached.
+  const outsideAir = new Uint8Array(size);
+  const queue = [];
+  const seedAir = (index) => {
+    if (index >= 0 && index < size && !solid[index] && !outsideAir[index]) {
+      outsideAir[index] = 1;
+      queue.push(index);
+    }
+  };
+  for (let x = 0; x < w; x++) { seedAir(x); seedAir((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { seedAir(y * w); seedAir(y * w + w - 1); }
+  for (let qi = 0; qi < queue.length; qi++) {
+    const index = queue[qi];
+    const x = index % w;
+    const y = (index / w) | 0;
+    if (x > 0) seedAir(index - 1);
+    if (x < w - 1) seedAir(index + 1);
+    if (y > 0) seedAir(index - w);
+    if (y < h - 1) seedAir(index + w);
+  }
+
   const seen = new Uint8Array(size);
   const stack = [];
 
@@ -398,23 +420,23 @@ function outerWallCells(grid) {
       const index = row + x;
       if (!wallDilated[index] || seen[index]) continue;
 
-      let touchesAir = false;
+      let touchesOutside = false;
       const yLo = y > 0 ? y - 1 : 0;
       const yHi = y < h - 1 ? y + 1 : h - 1;
       const xLo = x > 0 ? x - 1 : 0;
       const xHi = x < w - 1 ? x + 1 : w - 1;
-      for (let yy = yLo; yy <= yHi && !touchesAir; yy++) {
+      for (let yy = yLo; yy <= yHi && !touchesOutside; yy++) {
         const r = yy * w;
         for (let xx = xLo; xx <= xHi; xx++) {
-          if (!solid[r + xx]) { touchesAir = true; break; }
+          if (outsideAir[r + xx]) { touchesOutside = true; break; }
         }
       }
-      if (touchesAir) { seen[index] = 1; stack.push(index); }
+      if (touchesOutside) { seen[index] = 1; stack.push(index); }
     }
   }
 
   // The flood fill walks through the whole wall band, so every perimeter of a
-  // thick wall counts as outer. This is the default "merged" rule.
+  // thick outer wall counts as outer.
   while (stack.length > 0) {
     const index = stack.pop();
     const x = index % w;
@@ -909,16 +931,11 @@ export async function parseGCode(text, options = {}) {
     const hasWalls = walls !== null;
     const grid = hasWalls || L.ambiguous ? getGrid(li) : null;
 
-    // Topology is only needed when a wall could plausibly be enclosed: the slicer
-    // labelled some wall "inner", or the walls were inferred from loops. In
-    // "perimeters" wall mode the slicer's own outer/inner split is used instead.
+    // In "merged" mode the outline/hole split is geometric, so topology must run
+    // for every layer that has walls — a file that labels everything "outer" still
+    // has hole walls that must be inner.
     const useTopology = wallMode === 'merged';
-    let needsTopology = false;
-    if (hasWalls && useTopology) {
-      for (let k = 0; k < n / 6; k++) {
-        if (hints[k] === HINT.INNER || (loopOf !== null && loopOf[k] !== 0xffff)) { needsTopology = true; break; }
-      }
-    }
+    const needsTopology = hasWalls && useTopology;
     const outerCells = needsTopology && grid ? outerWallCells(grid) : null;
 
     let above = null, below = null;
