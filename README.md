@@ -58,13 +58,13 @@ A wall that is 2, 3 or 6 perimeters thick is one wall and all of it is **outer**
 sealed inside material (no path to air) is **inner**. In practice that makes inner walls rare —
 they show up on parts with genuinely enclosed wall runs.
 
-**WALLS → Perimeters decide** (settings) switches to the slicer's own outer/inner labels instead,
-so the 2nd and later perimeters are inner walls. Use it when you are experimenting with print
-order and want the Inner group to contain something: the demo model goes from `outer 3360 /
-inner 0` to `outer 1632 / inner 1728`. The default stays topological.
-
-Note that a model with an empty group makes several print orders identical — the order chip
-says so explicitly (`INNER → INFILL → OUTER · NO INNER IN THIS MODEL`).
+**WALLS → Perimeters decide** is the default: the slicer's own outer/inner labels are used, so the
+2nd and later perimeters are inner walls. That is what makes the Inner group (and the print-order
+feature) meaningful — the demo has `outer 1632 / inner 1728`, your average 2-perimeter part gets a
+real inner group. **WALLS → Thick wall = outer** switches to the topological rule instead, where
+any wall connected to air through wall material is outer; a 2, 3 or 6 perimeter wall then becomes
+one outer wall and the inner group is usually empty. That is a legitimate choice, but it makes
+several print orders indistinguishable, so the UI says so explicitly (`INNER 0`).
 
 Only the layer that is actually exposed counts as top or bottom; the solid layers behind it
 are internal solid infill, which is why a "3 top/bottom layers" print shows one top surface

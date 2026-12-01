@@ -927,6 +927,16 @@ export async function parseGCode(text, options = {}) {
       below = getGrid(li - 1);
     }
 
+    // In "perimeters" mode the slicer's labels decide, but only when the layer
+    // actually distinguishes them: a file that calls every perimeter "perimeter"
+    // must not end up with all of its walls classified as inner.
+    let hasOuterLabel = false;
+    if (!useTopology && hasWalls) {
+      for (let k = 0; k < n / 6; k++) {
+        if (walls[k] === 1 && hints[k] === HINT.OUTER) { hasOuterLabel = true; break; }
+      }
+    }
+
     const layerStart = {};
     for (const key of STRUCTURE_KEYS) layerStart[key] = out[key].n / 6;
 
@@ -944,7 +954,7 @@ export async function parseGCode(text, options = {}) {
         // wall); "perimeters" mode trusts the slicer's own outer/inner labels so
         // that the 2nd+ perimeters really are inner.
         if (!useTopology) {
-          category = h === HINT.INNER ? 'inner' : 'outer';
+          category = h === HINT.INNER && hasOuterLabel ? 'inner' : 'outer';
         } else {
           let outer = true;
           if (outerCells) {

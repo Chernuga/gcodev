@@ -3,10 +3,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CATEGORIES, parseGCode } from './parser.js?v=20261201i';
-import { PRINT_ORDERS, orderLayerSegments, generateReorderedGCode } from './reorder.js?v=20261201i';
+import { CATEGORIES, parseGCode } from './parser.js?v=20261201j';
+import { PRINT_ORDERS, orderLayerSegments, generateReorderedGCode } from './reorder.js?v=20261201j';
 
-const BUILD = '2026-12-01i';
+const BUILD = '2026-12-01j';
 
 /**
  * Visual style per structure. Widths are in millimetres (worldUnits), so a wall
@@ -64,7 +64,10 @@ const state = {
 
   order: PRINT_ORDERS[0].order,
   colorMode: 'structure',
-  wallMode: 'merged',
+  // "perimeters" by default: the slicer's outer/inner split is what makes the
+  // Inner group (and the print-order feature) meaningful. Switch to "merged" to
+  // treat a multi-perimeter wall as one outer wall instead.
+  wallMode: 'perimeters',
   parseGeneration: 0,
 
   layers: 0,
@@ -573,6 +576,8 @@ function buildSettings() {
     modeSelect.appendChild(option);
   });
   modeSelect.value = String(state.modeIdx);
+
+  document.getElementById('wallSelect').value = state.wallMode;
 
   const orderSelect = document.getElementById('orderSelect');
   for (const option of PRINT_ORDERS) {
