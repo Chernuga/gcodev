@@ -3,10 +3,10 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { CATEGORIES, parseGCode } from './parser.js?v=20261201g';
-import { PRINT_ORDERS, orderLayerSegments, generateReorderedGCode } from './reorder.js?v=20261201g';
+import { CATEGORIES, parseGCode } from './parser.js?v=20261201h';
+import { PRINT_ORDERS, orderLayerSegments, generateReorderedGCode } from './reorder.js?v=20261201h';
 
-const BUILD = '2026-12-01g';
+const BUILD = '2026-12-01h';
 
 /**
  * Visual style per structure. Widths are in millimetres (worldUnits), so a wall
@@ -65,6 +65,7 @@ const state = {
   order: PRINT_ORDERS[0].order,
   colorMode: 'structure',
   wallMode: 'merged',
+  parseGeneration: 0,
 
   layers: 0,
   layer: 0,
@@ -522,6 +523,8 @@ function updateLabels(n) {
   }
   document.getElementById('timeElapsed').textContent = state.totalTime ? fmtTime(elapsed) : '--';
   document.getElementById('timeTotal').textContent = state.totalTime ? fmtTime(state.totalTime) : '--';
+
+  updateSequence();
 }
 
 function syncSliders() {
@@ -621,9 +624,12 @@ function bindUI() {
     rebuildTimeline(); // colours are baked into the timeline geometry
   });
 
-  document.getElementById('wallSelect').addEventListener('change', (event) => {
+  document.getElementById('wallSelect').addEventListener('change', async (event) => {
     state.wallMode = event.target.value;
-    if (state.parsedText) loadText(state.parsedText, state.fileName);
+    if (!state.parsedText) return;
+    await loadText(state.parsedText, state.fileName);
+    const counts = groupCounts();
+    showToast(`WALLS · ${state.wallMode.toUpperCase()} · INNER ${counts.inner} SEGMENTS`);
   });
 
   document.getElementById('orderSelect').addEventListener('change', () => {
@@ -748,8 +754,43 @@ function updateOrderLabel() {
   const hint = document.getElementById('orderHint');
   if (hint) {
     const describe = (name) => (counts[name] === 0 ? `${name.toUpperCase()} 0 (SKIPPED)` : `${name.toUpperCase()} ${counts[name]}`);
-    hint.textContent = `THIS MODEL: ${describe('outer')} · ${describe('inner')} · ${describe('infill')} SEGMENTS`;
+    let text = `THIS MODEL: ${describe('outer')} · ${describe('inner')} · ${describe('infill')} SEGMENTS`;
+    if (missing.length && state.wallMode === 'merged') {
+      text += '  —  WALLS → Perimeters decide gives the inner perimeters a group';
+    }
+    hint.textContent = text;
   }
+
+  updateSequence();
+}
+
+/** The order this layer will actually be printed in, as readable runs. */
+let lastSequenceKey = '';
+function updateSequence() {
+  const element = document.getElementById('statSequence');
+  if (!element) return;
+
+  const layers = state.parsedResult && state.parsedResult.layers;
+  if (!layers || !layers.length) { element.textContent = 'SEQUENCE: --'; return; }
+
+  const layerIndex = Math.min(Math.max(state.layer, 0), layers.length - 1);
+  const signature = `${state.parseGeneration}|${layerIndex}|${state.order.join('>')}|${CATEGORIES.map((c) => (state.visible[c] ? 1 : 0)).join('')}`;
+  if (signature === lastSequenceKey) return;
+  lastSequenceKey = signature;
+
+  const layer = layers[layerIndex];
+  const indices = orderLayerSegments(layer, state.order, (name) => state.visible[name]);
+
+  const runs = [];
+  for (const i of indices) {
+    const group = INDEX_TO_CATEGORY[layer.cats[i]];
+    const printable = group === 'top' || group === 'bottom' ? 'infill' : group;
+    if (runs.length && runs[runs.length - 1].name === printable) runs[runs.length - 1].count++;
+    else runs.push({ name: printable, count: 1 });
+  }
+
+  element.textContent = `SEQUENCE L${layerIndex + 1}: ` +
+    (runs.length ? runs.map((r) => `${r.name.toUpperCase()} ${r.count}`).join(' → ') : 'EMPTY');
 }
 
 /* ------------------------------------------------------------------ *
@@ -875,6 +916,7 @@ async function loadText(text, name) {
     state.parsedResult = result;
     state.parsedText = text;
     state.fileName = name || 'print.gcode';
+    state.parseGeneration++;
 
     state.layers = result.layerInfo.length;
     state.layer = Math.max(0, state.layers - 1);
@@ -948,8 +990,13 @@ function exportReordered() {
       order: option.order,
     });
     const base = (state.fileName || 'print').replace(/\.(gcode|gco|nc|txt)$/i, '');
-    downloadText(`${base}-${option.id}.gcode`, gcode);
-    showToast('EXPORTED · ' + option.label.toUpperCase());
+    const name = `${base}-${option.id}.gcode`;
+    downloadText(name, gcode);
+    showToast('EXPORTED · ' + name.toUpperCase() + ' · LOADED SO YOU CAN CHECK THE ORDER');
+
+    // Show the file that was just written, so the sequence on screen is the one
+    // in the download rather than the source file.
+    loadText(gcode, name);
   } catch (err) {
     console.error(err);
     showError('EXPORT FAILED: ' + (err && err.message ? err.message : String(err)));
